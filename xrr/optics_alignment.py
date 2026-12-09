@@ -1,0 +1,57 @@
+"""Optics and beam alignment / checks: mirror, monochromator, direct beam, beam size."""
+
+
+def tunemir():
+    p.yscale= "linear"
+    plotselect(mon4)
+    dscan(ma2,-.01, .01, 50, .2, mon4, detc)
+    print(CYAN(f"correcting ma2 by {cen(mon4)-ma2.position:.4f}"))
+    goto_cen(mon4)
+
+
+def monochromator_check():
+    # simple scan, no centering afterwards, the feedback should take care of it
+    feedbackoff()
+    dscan(x2p,-1,1,40,0.1,monopt1,mag)
+    feedbackon()
+    for iii in np.arange(20, 0, -1):
+        print(ORANGE(f"checking mono, sleeping {iii}s for stabilisation...   "), end="\r")
+        sleep(1)
+
+
+def transmission_direct_beam():
+    plotselect(detc)
+    umv(vg4,0.05)
+    godb()
+    umv(bg1,0)
+    dscan(psi,-.02,.02,50,1)
+
+
+def beam_size_from_vzpi_scan():
+    """
+    get the beam size from the FWHM of the vzpi scan at bg1 = .1, psi = .2
+    """
+    print(f"Entering: beam_size_from_vzpi_scan")
+    p.yscale= "linear"
+    umv(vg4, 0.05)
+    for bg1_pos in [.1,.2,.3,.4,.5,.6,.7,.8,.9,1.]:
+        newdataset(f"run3_bg1_{bg1_pos:.1f}") 
+        filters.auto()
+        umv(bg1, bg1_pos, psi, 2*bg1_pos)
+        manual_attenuators = fil.position
+        filters.manu()
+        try_to_move_filters(manual_attenuators)
+        current_det = det
+        current_scan = fdscan
+        
+        plotselect(current_det)
+        current_scan(vzpi, -.1, .1, 100, .2)
+        filters.auto()
+        try: 
+            height, position, FWHM, beamFWHM = fitslit_nobg(y=current_det)
+            print(CYAN(f"beam size from vzpi scan is {beamFWHM:.4f}"))
+        except Exception as e:
+            print(e)
+            beamFWHM = None
+        print(f"Exiting: beam_size_from_vzpi_scan")
+    return beamFWHM
