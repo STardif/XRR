@@ -58,7 +58,7 @@ def align_vzpi_fine2(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast 
         current_scan = dscan
 
     plotselect(current_det)
-    current_scan(vzpi, -extent, extent, npts, .2)
+    current_scan(vzpi, -extent, extent, npts, ct)
     filters.auto()
     try: 
         height, position, FWHM, beamFWHM = fitslit_nobg(y=current_det)

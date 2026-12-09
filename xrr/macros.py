@@ -123,7 +123,8 @@ def vypi_scan(vypi_start, vypi_end):
         align_bg1_fine2()
         align_vxpi2()
         align_bg1_fine2()
-        xrr_scan_ewoks(bg1,-.1,2,psi,-.2,4,420,1)
+        xrr_scan_ewoks2(psi_start = -.2, psi_stop = 4, npts = 420, count_time = 1,
+                        bg_psi_start = -.2, bg_psi_stop = 4, bg_npts = 420, bg_offset = 0.05, bg_count_time = 1)
         tunemir()
     shcl()
 
@@ -143,7 +144,8 @@ def vypi_scan_FR(vypi_start, vypi_end):
         align_vxpi2()
         align_bg1_fine2()
         newdataset("measurement")
-        xrr_scan_ewoks(bg1,-.1,2,psi,-.2,4,420,1)
+        xrr_scan_ewoks2(psi_start = -.2, psi_stop = 4, npts = 420, count_time = 1,
+                        bg_psi_start = -.2, bg_psi_stop = 4, bg_npts = 420, bg_offset = 0.05, bg_count_time = 1)
         tunemir()
     shcl()
 

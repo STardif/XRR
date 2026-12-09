@@ -39,16 +39,19 @@ def godb():
     filters.auto()
 
 
-def try_to_move_filters(manual_attenuators):
-        filters.manu()
-        # Attention: mv(fil, XX) fails randomly, so keep trying...
-        sleep(1)
-        tries = 0
-        while tries > 5:
-            try:
-                mv(fil,manual_attenuators)
-                break
-            except Exception as e:
-                print(RED(f"EXCEPTION on try {tries} : {e}"))
-                sleep(1)
-                tries += 1
+def try_to_move_filters(manual_attenuators, max_tries=5):
+    """
+    Switch the attenuators to manual mode and move them to `manual_attenuators`.
+    mv(fil, XX) fails randomly, so retry up to `max_tries` times, then raise
+    rather than scan with the wrong attenuation.
+    """
+    filters.manu()
+    sleep(1)
+    for tries in range(1, max_tries + 1):
+        try:
+            mv(fil, manual_attenuators)
+            return
+        except Exception as e:
+            print(RED(f"EXCEPTION on try {tries}/{max_tries} : {e}"))
+            sleep(1)
+    raise RuntimeError(f"could not move fil to {manual_attenuators} after {max_tries} tries")
