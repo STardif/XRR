@@ -49,7 +49,8 @@ check_column_height(stacks, "/path/loaders.yaml")       # column heights against
 - **Mounting** (`examples/mounting_example.yml`): `loader: file` or `loader: file:sheet`; a file with
   several sheets needs the sheet name.
 - **Loader file** (`examples/loaders_example.yaml`): one mempositions entry per loader with motors
-  `[vypi, vzpi, vxpi]` (vzpi of the slot 1 interface). The same file can be opened in samplescope.
+  `[vypi, vzpi, vxpi]` (vzpi of the slot 1 interface), in user positions (vypi and vzpi user
+  positions differ from their dials on gmt). The same file can be opened in samplescope.
 - **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
   and `sample.previous` for narrower scans within a stack); a function whose arguments all have
@@ -58,4 +59,5 @@ check_column_height(stacks, "/path/loaders.yaml")       # column heights against
 - `check_column_height` scans both ends of each column in the direct beam and compares the measured
   height with the sheet (and slot 1's vzpi with the loader table).
 - Each aligned position is saved as `<name>_dial` (overwritten without asking). A CSV log (source,
-  dials, vzpi step, vxpi and bg1 changes, status, durations) is written next to the mounting file.
+  user and dial positions, vzpi step, vxpi and bg1 changes, status, durations) is written next to
+  the mounting file.

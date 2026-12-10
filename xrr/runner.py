@@ -33,14 +33,18 @@ is not a number. Blank rows are skipped. Any other column is passed to the recip
 sample.extra (e.g. a count time).
 
 Loader file: mempositions YAML (same format as mpos.py writetoyaml and samplescope),
-one position per loader, motors [vypi, vzpi, vxpi] (user = dial, offsets are 0):
+one position per loader, motors [vypi, vzpi, vxpi], in USER positions (as mpos and
+samplescope save them). On gmt the dials are 0 at mid-course after homing; vxpi user =
+dial, but vypi and vzpi user positions are offset to mid-range (100 and 37.5 mm), so their
+user and dial values differ. The run moves and compares user positions; the aligned
+positions themselves are saved as dials (<name>_dial).
     _profile:
       loader: [vypi, vzpi, vxpi]
     _mposbase:
       L01:
         profile: loader
         motlist: [vypi, vzpi, vxpi]
-        motpos: [-150.0, 74.06, 8.496]   # vypi of the loader, vzpi of the slot 1 interface, vxpi
+        motpos: [85.0, 72.65, 8.3]       # vypi of the loader, vzpi of the slot 1 interface, vxpi
         date: 10/12/2026 10:50:00
     vzpi_direction: -1                   # optional: sign of the vzpi step from slot n to n+1
 
@@ -91,7 +95,8 @@ class XrrSample:
     extra:            other columns of the sheet, as a dict
     first_in_loader:  True if no sample of this loader was aligned before in this run
     previous:         last sample of the same loader aligned in this run (dict: name, slot,
-                      thickness_mm, estimated_vzpi and dials vxpi, vypi, vzpi, bg1), or None
+                      thickness_mm, estimated_vzpi, user positions vxpi, vypi, vzpi and
+                      dials vxpi_dial, vypi_dial, vzpi_dial, bg1_dial), or None
     results:          dict filled during the run (written to the log)
     """
 
@@ -456,8 +461,13 @@ def default_measure(sample):
 # The run
 # ---------------------------------------------------------------------------
 
-def _dials():
-    return {"vxpi": vxpi.dial, "vypi": vypi.dial, "vzpi": vzpi.dial, "bg1": bg1.dial}
+def _aligned_positions():
+    """User positions of vxpi, vypi, vzpi (what the run moves and compares; user and dial
+    differ for vypi and vzpi) and their dials, plus the bg1 dial (bg1 user is reset to 0
+    per sample, so only its dial can be compared between samples)."""
+    return {"vxpi": vxpi.position, "vypi": vypi.position, "vzpi": vzpi.position,
+            "vxpi_dial": vxpi.dial, "vypi_dial": vypi.dial, "vzpi_dial": vzpi.dial,
+            "bg1_dial": bg1.dial}
 
 
 def _dataset_folder():
@@ -469,7 +479,8 @@ def _dataset_folder():
 
 
 _XRR_LOG_FIELDS = ("name", "sheet_name", "source", "loader", "slot", "status", "error", "start", "align_s", "measure_s",
-                   "vxpi", "vypi", "vzpi", "bg1", "vzpi_step", "vzpi_step_expected",
+                   "vxpi", "vypi", "vzpi", "vxpi_dial", "vypi_dial", "vzpi_dial", "bg1_dial",
+                   "vzpi_step", "vzpi_step_expected",
                    "vxpi_change", "bg1_change", "position_name", "dataset", "recipe_results")
 
 
@@ -496,8 +507,8 @@ def _go_to_start(sample, samples, loaders, direction, current_vypi):
         target_vxpi = loaders[sample.loader]["vxpi"]
     if current_vypi is None or abs(current_vypi - target_vypi) > 1e-3:
         print(GREEN(f"going to loader {sample.loader}: vypi {target_vypi:.3f}"))
-    # user = dial for vxpi, vypi, vzpi (offsets are 0); bg1 user 0 = horizontal of the
-    # previous sample, the best starting point within a stack
+    # user positions (loader table and previous sample are user positions); bg1 user 0 =
+    # horizontal of the previous sample, the best starting point within a stack
     umv(vypi, target_vypi, vzpi, target_vzpi, vxpi, target_vxpi, bg1, 0)
     return target_vypi
 
@@ -574,21 +585,21 @@ def run_sheet(stacks, loader_file, positions=None, dry_run=False, only=None, log
                 # at the keyboard would block an unattended run)
                 save_xrr_position(positions, sample.name, ask=False)
                 row["position_name"] = _dial_position_name(sample.name)
-                dials = _dials()
-                row.update({k: round(v, 5) for k, v in dials.items()})
+                aligned = _aligned_positions()
+                row.update({k: round(v, 5) for k, v in aligned.items()})
                 if sample.previous is not None:
                     # sanity checks within a stack: logged, and printed if suspicious
-                    row["vzpi_step"] = round(dials["vzpi"] - sample.previous["vzpi"], 4)
+                    row["vzpi_step"] = round(aligned["vzpi"] - sample.previous["vzpi"], 4)
                     row["vzpi_step_expected"] = round(
                         _estimated_vzpi(sample, samples, loaders, direction)
                         - sample.previous["estimated_vzpi"], 4)
-                    row["vxpi_change"] = round(dials["vxpi"] - sample.previous["vxpi"], 4)
-                    row["bg1_change"] = round(dials["bg1"] - sample.previous["bg1"], 4)
+                    row["vxpi_change"] = round(aligned["vxpi"] - sample.previous["vxpi"], 4)
+                    row["bg1_change"] = round(aligned["bg1_dial"] - sample.previous["bg1_dial"], 4)
                     if abs(row["vzpi_step"] - row["vzpi_step_expected"]) > 0.2 * sample.thickness_mm:
                         print(ORANGE(f"vzpi step {row['vzpi_step']} mm, expected about "
                                      f"{row['vzpi_step_expected']} mm"))
                 previous_by_loader[sample.loader] = dict(
-                    dials, name=sample.name, slot=sample.slot, thickness_mm=sample.thickness_mm,
+                    aligned, name=sample.name, slot=sample.slot, thickness_mm=sample.thickness_mm,
                     estimated_vzpi=_estimated_vzpi(sample, samples, loaders, direction))
 
             measure_recipe = _find_recipe(sample.measure)
