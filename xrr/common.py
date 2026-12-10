@@ -48,8 +48,11 @@ def goto_xrr_position(memposition_obj, position_name):
     if position_name in memposition_obj.postodict().keys():
         # repeat gpos in case motors do not reach position on first attempt
         memposition_obj.gpos(position_name)
+        sleep(.1)
         memposition_obj.gpos(position_name)
+        sleep(.1)
         memposition_obj.gpos(position_name)
+        sleep(.1)
         prev_bg1 = bg1.position
         bg1.position = 0
         print(GREEN(f"now at {position_name}"))
@@ -72,12 +75,12 @@ def try_to_move_filters(manual_attenuators, max_tries=5):
     rather than scan with the wrong attenuation.
     """
     filters.manu()
-    sleep(1)
+    sleep(.1)
     for tries in range(1, max_tries + 1):
         try:
             mv(fil, manual_attenuators)
             return
         except Exception as e:
             print(RED(f"EXCEPTION on try {tries}/{max_tries} : {e}"))
-            sleep(1)
+            sleep(.1)
     raise RuntimeError(f"could not move fil to {manual_attenuators} after {max_tries} tries")
