@@ -162,45 +162,46 @@ def align_vypi(fast = True, manual_attenuators=14):
     return center, width
 
 
-def align():
-    # alignment procedure
-    open_bl()
-    align_bg1_coarse2(extent = 1, npts = 200, fast=True)
-    align_vzpi_fine2(bg1_position = .3, extent = .3, npts = 100, ct = .1)
-    align_bg1_fine2()
-    align_vxpi2()
-    #align_vxpi2()
-    align_bg1_fine2()
-    # direct beam through sample away of interface
-    # umvr(vzpi, -.725/2)
-    # transmission_direct_beam()    
-    # umvr(vzpi, .725/2)
-    # direct beam above sample
-    # umvr(vzpi, -1.5)
-    # transmission_direct_beam()    
-    # umvr(vzpi, 1.5)
-    # direct beam at interface
-    # align_vzpi_fine2(bg1_position = .3, extent = .3, npts = 100, ct = .1)
-    transmission_direct_beam()
+def align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
+          vzpi_extent=.3, vzpi_npts=100, vzpi_ct=.1, vxpi_bg1=.3,
+          vxpi_repeats=1, vxpi_converge=False, direct_beam=True, fast=True, open_beamline=True):
+    """
+    Sample alignment sequence. The defaults reproduce the previous align().
+
+        coarse bg1 scan  +/- coarse_extent, coarse_npts points, at bg1 = coarse_bg1
+        vzpi scan        +/- vzpi_extent, vzpi_npts points, vzpi_ct s, at bg1 = bg1_position
+        fine bg1 scan    at bg1 = bg1_position
+        vxpi             from vzpi scans at bg1 = -vxpi_bg1 and +vxpi_bg1:
+                         vxpi_repeats times, or until it converges if vxpi_converge
+                         (tolerance XRR_VXPI_TOLERANCE_MM, at most XRR_VXPI_MAX_TRIES tries)
+        fine bg1 scan    at bg1 = bg1_position
+        direct beam      transmission_direct_beam() if direct_beam
+    fast: continuous scans with manual attenuators and det, else step scans with detc
+    (the fine bg1 scan is always a step scan).
+    Returns a dict (vxpi tries, last vxpi offset), as written in the run_sheet log.
+    """
+    if open_beamline:
+        open_bl()
+    align_bg1_coarse2(bg1_position=coarse_bg1, extent=coarse_extent, npts=coarse_npts, fast=fast)
+    align_vzpi_fine2(bg1_position=bg1_position, extent=vzpi_extent, npts=vzpi_npts, ct=vzpi_ct, fast=fast)
+    align_bg1_fine2(bg1_position=bg1_position)
+    if vxpi_converge:
+        vxpi_tries, vxpi_offset = align_vxpi_converge(bg1_low=-vxpi_bg1, bg1_high=vxpi_bg1, fast=fast)
+    else:
+        for vxpi_tries in range(1, vxpi_repeats + 1):
+            delta_vzpi, vxpi_offset = align_vxpi2(bg1_low=-vxpi_bg1, bg1_high=vxpi_bg1, fast=fast)
+    align_bg1_fine2(bg1_position=bg1_position)
+    if direct_beam:
+        transmission_direct_beam()
+    return {"vxpi_tries": vxpi_tries, "vxpi_last_offset": round(vxpi_offset, 4)}
 
 
 def fast_align():
-    # alignment procedure
-    open_bl()
-    align_bg1_coarse2(extent = .5, npts = 100, fast=True)
-    align_vzpi_fine2(bg1_position = .3, extent = .3, npts = 100, ct = .1)
-    align_bg1_fine2()
-    #align_vxpi2()
-    align_vxpi2()
-    align_bg1_fine2()
+    """Shorter coarse bg1 scan, no direct beam scan."""
+    return align(coarse_extent=.5, coarse_npts=100, direct_beam=False)
 
 
 def alignAM():
-    # alignment procedure
-    open_bl()
-    align_bg1_coarse2(extent = .4, npts = 100)
-    align_vzpi_fine2(bg1_position = .2, extent = .3, npts = 100, ct = .1)
-    align_bg1_fine2(bg1_position = .2)
-    align_vxpi2(bg1_low=-.2, bg1_high=.2)
-    align_vxpi2(bg1_low=-.2, bg1_high=.2)
-    align_bg1_fine2(bg1_position = .2)
+    """AM samples: bg1 at 0.2, vxpi aligned twice, no direct beam scan."""
+    return align(coarse_extent=.4, coarse_npts=100, bg1_position=.2, vxpi_bg1=.2,
+                 vxpi_repeats=2, direct_beam=False)

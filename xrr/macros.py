@@ -1,54 +1,49 @@
 """Complete macros combining optics checks, sample alignment and measurement over sample series."""
 
 
-def acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix="", do_align=True, theta_offset=0):
-        for iii, sampleName in enumerate(sampleNames):
-            if type(suffix) == list:
-                assert len(suffix) == len(sampleNames) #if suffix is a list, it must have the same length as sampleNames
-                current_suffix = suffix[iii]
-            else:
-                current_suffix = suffix
+def acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix="", do_align=True,
+                                        theta_offset=0, check_only=False):
+    """
+    For each saved sample position: go there, offset vypi by delta_vypi (and the by
+    theta_offset), then align and measure.
+    suffix: one string, or one per sample.
+    do_align: monochromator and mirror checks, then align(), before each measurement.
+    check_only: only go to each position and run a quick bg1 scan (no new sample, no
+    alignment, no measurement), e.g. to check the saved positions before a series.
+    """
+    if isinstance(suffix, list) and len(suffix) != len(sampleNames):
+        raise ValueError("suffix: one per sample name, or a single string")
+    for iii, sampleName in enumerate(sampleNames):
+        current_suffix = suffix[iii] if isinstance(suffix, list) else suffix
 
-            # monochromator check
-            if do_align:
-                monochromator_check()
-                # mirror check
-                tunemir()
+        if do_align and not check_only:
+            monochromator_check()
+            tunemir()
 
-            # sample alignment and measurement
-            print(GREEN(f"going to {sampleName} at {vypi_label}"))
-            goto_xrr_position(nanochannels_pos, sampleName)
-            #from April experiment: WARNING : sample positions are already offset by 3 deg in theta, so we will not move theta during the acquisition
-            umvr(the, theta_offset)
-            #print(YELLOW(f"from April experiment : not moving theta since the recorded position is already offset"))            
-            umvr(vypi, delta_vypi)
-            newsample(f"{sampleName.split('_center_dial')[0]}_{current_suffix}_theta_{theta_offset:+d}_{vypi_label}")
-            if do_align:
-                newdataset("alignment")
-                align()
-                #fast_align()
-            newdataset("measurement")
-            measure()
+        print(GREEN(f"going to {sampleName} at {vypi_label}"))
+        goto_xrr_position(nanochannels_pos, sampleName)
+        # from the April experiment: some saved positions were already offset in theta
+        umvr(the, theta_offset)
+        umvr(vypi, delta_vypi)
 
-
-def test_acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix="", do_align=True, theta_offset=0):
-        for iii, sampleName in enumerate(sampleNames):
-            if type(suffix) == list:
-                assert len(suffix) == len(sampleNames) #if suffix is a list, it must have the same length as sampleNames
-                current_suffix = suffix[iii]
-            else:
-                current_suffix = suffix
-
-            # sample alignment and measurement
-            print(GREEN(f"going to {sampleName} at {vypi_label}"))
-            goto_xrr_position(nanochannels_pos, sampleName)
-            #from April experiment: WARNING : sample positions are already offset by 3 deg in theta, so we will not move theta during the acquisition
-            umvr(the, theta_offset)
-            #print(YELLOW(f"from April experiment : not moving theta since the recorded position is already offset"))            
-            umvr(vypi, delta_vypi)
+        if check_only:
             umv(bg1, .1, psi, .2)
             dscan(bg1, -.1, .1, 40, .1)
             print(GREEN(f"got to {sampleName}"))
+            continue
+
+        newsample(f"{sampleName.split('_center_dial')[0]}_{current_suffix}_theta_{theta_offset:+d}_{vypi_label}")
+        if do_align:
+            newdataset("alignment")
+            align()
+        newdataset("measurement")
+        measure()
+
+
+def test_acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix="", do_align=True, theta_offset=0):
+    """Shortcut: acquire_sample_series_at_delta_vypi(..., check_only=True)."""
+    acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix=suffix,
+                                        do_align=do_align, theta_offset=theta_offset, check_only=True)
 
 
 #ef AcquireLoader(sampleNames, mountNumber, sampleThickness):

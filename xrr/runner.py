@@ -277,31 +277,18 @@ def _print_plan(samples, loaders, direction):
 
 def default_align(sample):
     """
-    Default alignment, as align() without the direct beam scan (now in default_measure),
-    with the vxpi alignment repeated until it converges. After the first sample of a
-    loader, bg1 starts from the previous sample (small offsets within a stack), so the
-    coarse bg1 scan is narrower.
+    Default alignment: align() without the direct beam scan (done in default_measure), with
+    vxpi aligned until it converges. After the first sample of a loader, bg1 starts from the
+    previous sample (small offsets within a stack), so the coarse bg1 scan is narrower.
     """
-    open_bl()
     if sample.first_in_loader:
-        align_bg1_coarse2(extent=1, npts=200, fast=True)
-    else:
-        align_bg1_coarse2(extent=.5, npts=100, fast=True)
-    align_vzpi_fine2(bg1_position=.3, extent=.3, npts=100, ct=.1)
-    align_bg1_fine2()
-    tries, vxpi_offset = align_vxpi_converge()
-    align_bg1_fine2()
-    return {"vxpi_tries": tries, "vxpi_last_offset": vxpi_offset}
+        return align(coarse_extent=1, coarse_npts=200, vxpi_converge=True, direct_beam=False)
+    return align(coarse_extent=.5, coarse_npts=100, vxpi_converge=True, direct_beam=False)
 
 
 def default_measure(sample):
-    """
-    Default measurement: direct beam scan through the sample (at the interface), then
-    measure() with the sample length from the sheet.
-    """
-    transmission_direct_beam()
-    xrr_processor.sample_length = sample.length_mm
-    measure()
+    """Default measurement: direct beam scan, then measure() with the sample length from the sheet."""
+    measure(sample_length=sample.length_mm, direct_beam=True)
 
 
 # ---------------------------------------------------------------------------
