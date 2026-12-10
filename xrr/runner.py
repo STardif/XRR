@@ -84,7 +84,7 @@ import time as _time
 import traceback as _traceback
 
 
-XRR_DEFAULT_LENGTH_MM = 4.0
+# XRR_DEFAULT_LENGTH_MM (4 mm, sample length when the sheet gives none): see sample_measurement.py
 XRR_DEFAULT_ALIGN = "default_align"
 XRR_DEFAULT_MEASURE = "default_measure"
 XRR_NO_RECIPE = "none"

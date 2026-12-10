@@ -686,7 +686,9 @@ was below 0.25~mm for 20 of the 21 samples.
 \texttt{align\_vypi(fast=True, manual\_attenuators=14)} finds the two edges of a sample in
 the direct beam (vypi scans from $-13$ to $-7$ and from 7 to 13~mm relative to the current
 position) with \texttt{fit\_edge} (falling, then rising intensity). If an edge is not
-found, or if the width differs from 20~mm by more than 2~mm, vypi stays where it was.
+found, or if the width differs from 20~mm by more than 2~mm, vypi stays where it was
+(\texttt{XRR\_VYPI\_EDGE\_WINDOW\_MM}, \texttt{XRR\_LOADER\_WIDTH\_MM},
+\texttt{XRR\_LOADER\_WIDTH\_TOLERANCE\_MM}).
 It returns the centre and the width (\texttt{None} if an edge was not found) and is not
 part of the default sequence.
 
@@ -700,6 +702,9 @@ statistics: a Gaussian on a constant for a peak, an error-function step on a con
 edge (\texttt{direction} \texttt{"up"} if the intensity rises with the axis, \texttt{"down"}
 if it falls). They return a dictionary: \texttt{position}, \texttt{position\_error},
 \texttt{fwhm}, \texttt{height}, \texttt{background}, \texttt{method}, \texttt{message}.
+\texttt{fit\_peak\_xy(x, y)} does the same on arrays (e.g.\ a ratio of counters), and
+\texttt{fit\_flat\_top\_xy(x, y)} fits a flat top with error-function sides (the direct
+beam through the slit; \texttt{fwhm} is the width between the half-height points).
 
 Before anything moves, the result is checked:
 
@@ -735,8 +740,10 @@ only: the scatter between alignments is larger).
 \begin{lstlisting}
 measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
         bg_psi_start=None, bg_psi_stop=None, bg_npts=None, bg_offset=.05, bg_count_time=None,
-        sample_length=4, direct_beam_amp=64351, dark_current=2000, beam_size=.042,
-        zrange=100, qmax=1., peak_distance=60, direct_beam=False, open_beamline=True)
+        sample_length=XRR_DEFAULT_LENGTH_MM, direct_beam_amp=None,
+        dark_current=None, beam_size=XRR_BEAM_SIZE_MM,
+        zrange=XRR_PROCESSOR_ZRANGE, qmax=XRR_PROCESSOR_QMAX,
+        peak_distance=XRR_PROCESSOR_PEAK_DISTANCE, direct_beam=False, open_beamline=True)
 \end{lstlisting}
 
 \texttt{measure} runs (\texttt{xrr\_scan\_ewoks}):
@@ -751,9 +758,14 @@ measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
 \end{enumerate}
 
 The XRR technique metadata are attached to the scans and to the dataset (ICAT). If
-\texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam()} runs first. All the
-processing parameters are set at each call, so nothing is inherited from a previous
-measurement:
+\texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam()} runs first. The
+parameters of table~\ref{tab:processing} are set at each call, so they are not inherited
+from a previous measurement. The processor (\texttt{ewoksbm32}) divides \texttt{detc} by
+mon4 $-$ \texttt{dark\_current} $\times$ \texttt{itime}, then by
+\texttt{direct\_beam\_amp}, and corrects the footprint at the angles where the beam is
+larger than the sample (sin $\theta$ below \texttt{beam\_size} / \texttt{sample\_length}). The energy, \texttt{tthmin} and the
+dataset paths (\texttt{det\_path}, \texttt{mon\_path}) are kept by
+\texttt{xrr\_processor} in the session; \texttt{measure} prints them.
 
 \begin{table}[h]
 \centering
@@ -763,11 +775,20 @@ measurement:
 \toprule
 Parameter & Meaning \\
 \midrule
-\texttt{sample\_length} & sample length along the beam (mm), for the footprint correction \\
-\texttt{direct\_beam\_amp} & intensity of the direct beam (normalisation) \\
-\texttt{dark\_current} & detector background \\
-\texttt{beam\_size} & vertical beam size (mm), from the vzpi scan \\
-\texttt{zrange}, \texttt{qmax}, \texttt{peak\_distance} & parameters of the analysis \\
+\texttt{sample\_length} & sample length along the beam (mm), for the footprint correction;
+     4 (\texttt{XRR\_DEFAULT\_LENGTH\_MM}) \\
+\texttt{direct\_beam\_amp} & normalisation: detc/(mon4 $-$ dark) at psi = 0, i.e.\ the beam
+     through the aligned sample. \texttt{None}: \texttt{XRR\_CALIBRATION}, i.e.\ 64351
+     (\texttt{XRR\_DIRECT\_BEAM\_AMP}, ihma726: 58--80~k, median 65~k) or the last
+     \texttt{measure\_direct\_beam\_amp}; \texttt{"fit"}: measured on this sample;
+     \texttt{"scan"}: the processor takes the point nearest psi = 0 of the specular scan \\
+\texttt{dark\_current} & mon4 dark counts per second. \texttt{None}: \texttt{XRR\_CALIBRATION},
+     i.e.\ 2000 (\texttt{XRR\_MON4\_DARK\_CPS}, 2015--2020 with the shutter closed in ihma802)
+     or the last \texttt{measure\_dark\_current} \\
+\texttt{beam\_size} & vertical beam size (mm), from the vzpi scan; 0.042
+     (\texttt{XRR\_BEAM\_SIZE\_MM}) \\
+\texttt{zrange}, \texttt{qmax}, \texttt{peak\_distance} & parameters of the analysis; 100, 1, 60
+     (\texttt{XRR\_PROCESSOR\_*}) \\
 \texttt{itime} & count time, set to \texttt{count\_time} \\
 \bottomrule
 \end{tabular}
@@ -783,12 +804,37 @@ Parameter & Meaning \\
 Variants:
 \begin{description}
 \item[measureAM()] psi from $-0.2$ to 4, 2100 intervals of 0.5~s; background from 0.5 to 4 with
-     100 intervals, bg1 offset $-0.05$; \texttt{direct\_beam\_amp} 44137.
+     100 intervals, bg1 offset $-0.05$; \texttt{direct\_beam\_amp} 44137
+     (\texttt{XRR\_DIRECT\_BEAM\_AMP\_AM}). In ihma802 only the AM\_N2\_0V samples give
+     this value at psi = 0 (44--45~k); the other AM samples give 64--87~k.
 \item[default\_measure(sample)] the default of the sheets: direct beam scan, then
      \texttt{measure} with \texttt{sample\_length} from the sheet.
 \end{description}
 
-\texttt{transmission\_direct\_beam()}: vg4 at 0.05, attenuators via \texttt{godb()}, bg1 at
+\subsection{Dark current and direct beam}
+
+\begin{description}
+\item[measure\_dark\_current(count\_time=None, update=True, shutters=None)] closes
+     shutter 2 (\texttt{XRR\_DARK\_SHUTTERS}; it stops the beam before mon4, and shutter 1 stays open so the monochromator heat load does not change), starts the sample
+     \texttt{dark\_current} with a dataset named after the date and time, counts mon4 for
+     \texttt{XRR\_DARK\_COUNT\_TIME} (10~s) with \texttt{sct}, and reopens with \texttt{go()},
+     also after an error or Ctrl-C. The rate (counts/s) goes into \texttt{XRR\_CALIBRATION}
+     (used by \texttt{measure}) and \texttt{xrr\_processor.dark\_current}, unless it is above
+     \texttt{XRR\_DARK\_MAX\_CPS} (10000: beam still on mon4). The scans that follow stay in
+     the \texttt{dark\_current} sample until the next \texttt{newsample}.
+\item[measure\_direct\_beam\_amp(scan=None, dark\_current=None, update=True)] runs
+     \texttt{transmission\_direct\_beam()} (or takes the scan given), computes
+     detc/(mon4 $-$ dark $\times$ count time) and fits it over psi with a flat top with error
+     function sides (\texttt{fit\_flat\_top\_xy}): the beam seen through the 0.05 slit is flat
+     topped, and a Gaussian overestimates its top by 20\% on the ihma802 direct beam scan. The
+     top of the fit goes into \texttt{XRR\_CALIBRATION}; the value at psi = 0 is printed with
+     it (a warning if they differ by more than 10\%). Run it with the sample aligned and in
+     place, at bg1 = 0, as in the XRR scan: the free direct beam (ihma802 DB: 333~k) is about
+     five times what passes the aligned sample (64~k).
+\end{description}
+
+\texttt{transmission\_direct\_beam()}: vg4 at 0.05, attenuators via \texttt{godb()}
+(\texttt{XRR\_FIL\_DIRECT\_BEAM} = 15 before psi moves, then automatic), bg1 at
 0, step scan of psi over $\pm$0.02 (50 points, 1~s) with \texttt{detc}.
 
 %======================================================================
@@ -920,8 +966,22 @@ Name & Value & Meaning \\
 \texttt{XRR\_FIT\_MIN\_POINTS} & 7 & fewer scan points: no fit \\
 \texttt{XRR\_FIT\_PEAK\_EDGE\_POINTS} & 2 & maximum this close to an end: peak cut \\
 \texttt{XRR\_FIT\_MIN\_SNR} & 5 & peak height or edge contrast over the noise \\
+\texttt{XRR\_VYPI\_EDGE\_WINDOW\_MM} & (7, 13) & vypi range scanned on each side (align\_vypi) \\
+\texttt{XRR\_LOADER\_WIDTH\_MM} & 20 & width expected between the vypi edges \\
+\texttt{XRR\_LOADER\_WIDTH\_TOLERANCE\_MM} & 2 & width difference refused \\
+\texttt{XRR\_VG4\_FINE\_MM} & 0.05 & vg4 for the fine and direct beam scans \\
+\texttt{XRR\_VG4\_COARSE\_MM} & 0.6 & vg4 for the coarse bg1 scan \\
+\texttt{XRR\_FIL\_DIRECT\_BEAM} & 15 & attenuators before going to the direct beam \\
 \texttt{XRR\_COLUMN\_TOLERANCE\_MM} & 0.1 & column height difference flagged \\
 \texttt{XRR\_DEFAULT\_LENGTH\_MM} & 4 & sample length when the sheet gives none \\
+\texttt{XRR\_MON4\_DARK\_CPS} & 2000 & mon4 dark counts/s (\texttt{dark\_current}) \\
+\texttt{XRR\_DIRECT\_BEAM\_AMP} & 64351 & \texttt{direct\_beam\_amp} of \texttt{measure} \\
+\texttt{XRR\_DIRECT\_BEAM\_AMP\_AM} & 44137 & \texttt{direct\_beam\_amp} of \texttt{measureAM} \\
+\texttt{XRR\_BEAM\_SIZE\_MM} & 0.042 & \texttt{beam\_size} \\
+\texttt{XRR\_DARK\_COUNT\_TIME} & 10 & s, mon4 count of \texttt{measure\_dark\_current} \\
+\texttt{XRR\_DARK\_SHUTTERS} & (2,) & shutters closed for the dark current \\
+\texttt{XRR\_DARK\_MAX\_CPS} & 10000 & dark rate above which it is not used \\
+\texttt{XRR\_PROCESSOR\_ZRANGE}, \texttt{\_QMAX}, \texttt{\_PEAK\_DISTANCE} & 100, 1, 60 & analysis parameters \\
 \texttt{XRR\_THICKNESS\_RANGE\_MM} & (0.2, 5) & accepted thicknesses \\
 \texttt{XRR\_KM\_NUMBERS} & 1--13 & loader (kinematic mount) numbers \\
 \texttt{XRR\_KM\_VXPI\_FAR\_END\_MM} & 10 & far end of the samples ($\pm$) \\
@@ -941,13 +1001,13 @@ Name & Value & Meaning \\
 \item[run\_sheet(stacks, loader\_file=None, positions=None, dry\_run=False, only=None, log=None)]
      section~\ref{sec:running}.
 \item[check\_column\_height(stacks, loader\_file=None, loaders=None, ...)] section~\ref{sec:checks}.
-\item[survey\_loaders(...)], \textbf{set\_loader\_vypi(values, path=None)} section~\ref{sec:survey}.
+\item[survey\_loaders(...), set\_loader\_vypi(values, path=None)] section~\ref{sec:survey}.
 \item[read\_stacks(stacks)] read the sheets: (samples, sources, log folder).
 \item[check\_samples(samples, positions=None)] the checks of the dry run.
 \item[loader\_table(samples, loader\_file=None)] positions of the mounted loaders.
-\item[read\_loader\_file(path)], \textbf{write\_loader\_file(path, loaders)} read and write a
+\item[read\_loader\_file(path), write\_loader\_file(path, loaders)] read and write a
      loader file.
-\item[km\_vypi\_dial(km)], \textbf{km\_default\_position(km)} km table.
+\item[km\_vypi\_dial(km), km\_default\_position(km)] km table.
 \item[sample\_vxpi(sample, table)] vxpi of the centre of a sample.
 \item[bliss\_sample\_name(loader, name)] \texttt{L03\_name}.
 \end{description}

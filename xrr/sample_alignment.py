@@ -7,7 +7,7 @@ def align_bg1_coarse2(bg1_position = .1, extent = .6, npts = 200, fast = True,  
     """
     print(f"Entering: align_bg1_coarse2")
     xrr_plot.yscale = "linear"
-    umv(vg4, .6, bg1, bg1_position, psi, 2*bg1_position)
+    umv(vg4, XRR_VG4_COARSE_MM, bg1, bg1_position, psi, 2*bg1_position)
     
     if fast == True :
         try_to_move_filters(manual_attenuators)
@@ -31,7 +31,7 @@ def align_bg1_fine(bg1_position = .3):
     """
     print(f"Entering: align_bg1_fine")
     xrr_plot.yscale = "linear"
-    umv(vg4, .05, bg1, bg1_position, psi, 2*bg1_position)
+    umv(vg4, XRR_VG4_FINE_MM, bg1, bg1_position, psi, 2*bg1_position)
     plotselect(detc)
     dscan(bg1, -.05, .05, 50, .2)
     position = cen(detc)
@@ -51,7 +51,7 @@ def align_vzpi_fine(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast =
     """
     print(f"Entering: align_vzpi_fine")
     xrr_plot.yscale = "linear"
-    umv(vg4, 0.05)
+    umv(vg4, XRR_VG4_FINE_MM)
     umv(bg1, bg1_position, psi, 2*bg1_position)
     if fast:
         try_to_move_filters(manual_attenuators)
@@ -78,7 +78,7 @@ def align_vxpi(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, n
     """
     print(f"Entering: align_vxpi")
     xrr_plot.yscale = "linear"
-    umv(vg4, 0.05)
+    umv(vg4, XRR_VG4_FINE_MM)
     # low angle
     fit_low = align_vzpi_fine(bg1_position = bg1_low, extent = extent, npts = npts, ct = ct_low, fast = fast, manual_attenuators = manual_attenuators_low, return_fit = True)
     # high angle
@@ -118,12 +118,19 @@ def align_vxpi_converge(tolerance=None, max_tries=None, **align_vxpi_args):
                           f"(last offset {vxpi_offset:.3f} mm, tolerance {tolerance} mm)")
 
 
+XRR_VYPI_EDGE_WINDOW_MM = (7.0, 13.0)  # |relative vypi| range scanned on each side of the loader
+XRR_LOADER_WIDTH_MM = 20.0             # distance between the two edges seen by align_vypi
+XRR_LOADER_WIDTH_TOLERANCE_MM = 2.0    # |width - XRR_LOADER_WIDTH_MM| above which the edges are refused
+
+
 def align_vypi(fast = True, manual_attenuators=14):
     """
-    Centre vypi on the loader: direct beam scans over both sides (-13..-7 and +7..+13 mm
-    relative), edges fitted with fit_edge (falling then rising intensity). If an edge is not
-    found or the width differs from 20 mm by more than 2 mm, vypi stays where it was.
+    Centre vypi on the loader: direct beam scans over both sides (XRR_VYPI_EDGE_WINDOW_MM,
+    -13..-7 and +7..+13 mm relative), edges fitted with fit_edge (falling then rising
+    intensity). If an edge is not found or the width differs from XRR_LOADER_WIDTH_MM (20)
+    by more than XRR_LOADER_WIDTH_TOLERANCE_MM (2), vypi stays where it was.
     """
+    edge_near, edge_far = XRR_VYPI_EDGE_WINDOW_MM
     umv(bg1,0)
     godb()
     if fast == True:
@@ -134,9 +141,9 @@ def align_vypi(fast = True, manual_attenuators=14):
     plotselect(counter)
     vypi1 = vypi2 = None
     try:
-        scan(vypi, -13, -7, 120, .1)
+        scan(vypi, -edge_far, -edge_near, 120, .1)
         vypi1 = fit_edge(vypi, counter, "down", label="vypi edge")["position"]
-        scan(vypi, 7, 13, 120, .1)
+        scan(vypi, edge_near, edge_far, 120, .1)
         vypi2 = fit_edge(vypi, counter, "up", label="vypi edge")["position"]
     except XrrSampleFailed as e:
         print(RED(f"vypi edge not found: {e}"))
@@ -149,7 +156,7 @@ def align_vypi(fast = True, manual_attenuators=14):
 
     center = (vypi2+vypi1)/2
     width = (vypi2-vypi1)
-    if abs(width-20) > 2 :
+    if abs(width - XRR_LOADER_WIDTH_MM) > XRR_LOADER_WIDTH_TOLERANCE_MM:
         print(RED("ERROR the width is too different from the expected one"))
         elog_print("ERROR the width is too different from the expected one, using estimated vypi position")
         center = vypi.position

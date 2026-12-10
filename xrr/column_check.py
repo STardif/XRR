@@ -87,7 +87,7 @@ def _scan_column_end(estimate, outside_sign, margin, npts, ct, fast):
 
 
 def check_column_height(stacks, loader_file=None, loaders=None, margin=0.5, npts=100, ct=0.1,
-                        fast=True, manual_attenuators=14, vg4_gap=0.05, tolerance=None, log=None):
+                        fast=True, manual_attenuators=14, vg4_gap=XRR_VG4_FINE_MM, tolerance=None, log=None):
     """
     Measure the height of each loader's column and compare it with the sheet.
 

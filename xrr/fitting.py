@@ -4,6 +4,8 @@ Peak and edge fits for the alignment scans.
 fit_peak(axis, counter)            Gaussian + constant, e.g. the vzpi scan at bg1 = +/-0.3
 fit_edge(axis, counter, "up")      error-function step + constant, e.g. the vypi scans on the
                                    sides of a loader ("up": intensity rises with the axis)
+fit_flat_top_xy(x, y)              flat top with error-function sides + constant, e.g. the
+                                   direct beam seen through the vg4 slit (psi scan)
 
 Both read the last scan of the session (or the scan given), fit with weights from counting
 statistics, check the result and return a dict:
@@ -94,6 +96,13 @@ def _edge(x, height, position, fwhm, background):
     return height * 0.5 * (1 + erf((x - position) * _FWHM_PER_SIGMA / fwhm / _np.sqrt(2))) + background
 
 
+def _flat_top(x, height, position, width, edge, background):
+    """Flat top of full width `width` (between the half-height points), erf sides of width `edge`."""
+    from scipy.special import erf
+    s = abs(edge) / _FWHM_PER_SIGMA * _np.sqrt(2)
+    return height * 0.5 * (erf((x - position + width / 2) / s) - erf((x - position - width / 2) / s)) + background
+
+
 def _weights(y):
     """
     Counting-statistics sigma. For dead-time/attenuation corrected counters the true errors
@@ -143,6 +152,16 @@ def fit_peak(axis, counter, scan=None, plot=True, label="peak fit"):
     """
     scan = _last_scan() if scan is None else scan
     x, y, y_name = _scan_xy(axis, counter, scan)
+    return fit_peak_xy(x, y, y_name=y_name, axis_name=getattr(axis, "name", str(axis)),
+                       plot=plot, label=label)
+
+
+def fit_peak_xy(x, y, y_name=None, axis_name="x", plot=False, label="peak fit"):
+    """
+    fit_peak on arrays (x sorted, finite), e.g. a ratio of two counters.
+    plot needs y_name, the name of the plotted channel.
+    """
+    x, y = _np.asarray(x, dtype=float), _np.asarray(y, dtype=float)
     if len(x) < XRR_FIT_MIN_POINTS:
         raise XrrSampleFailed(f"peak fit: only {len(x)} points")
     span = x[-1] - x[0]
@@ -187,7 +206,7 @@ def fit_peak(axis, counter, scan=None, plot=True, label="peak fit"):
             result = {"position": float(position), "position_error": float(errors[1]),
                       "fwhm": float(fwhm), "height": float(fit_height),
                       "background": float(fit_background), "method": "gauss", "message": ""}
-            if plot:
+            if plot and y_name:
                 _plot_fit(label, y_name, _gauss(x, *p))
     except Exception as e:
         message = f"Gaussian fit failed: {e}"
@@ -198,7 +217,64 @@ def fit_peak(axis, counter, scan=None, plot=True, label="peak fit"):
         result = {"position": float(half[0]), "position_error": None, "fwhm": float(half[1]),
                   "height": float(height), "background": background, "method": "half-max",
                   "message": message}
-    _report("peak", axis, result)
+    _report("peak", axis_name, result)
+    return result
+
+
+def fit_flat_top_xy(x, y, axis_name="x", label="flat top"):
+    """
+    Fit a flat-topped peak (x sorted, finite) and return a dict like fit_peak: position
+    (centre), fwhm (width between the half-height points), height (of the top above the
+    background), background, method ("flat top" or "half-max"), message.
+    Fallback "half-max": centre and width from the half-height points, height from the
+    mean of the points in the middle half. Raises XrrSampleFailed when no peak is found.
+    """
+    x, y = _np.asarray(x, dtype=float), _np.asarray(y, dtype=float)
+    if len(x) < XRR_FIT_MIN_POINTS:
+        raise XrrSampleFailed(f"flat top fit: only {len(x)} points")
+    span = x[-1] - x[0]
+    step = span / (len(x) - 1)
+    n_end = max(3, len(y) // 10)
+    background = float(_np.median(_np.r_[y[:n_end], y[-n_end:]]))
+    noise = max(_noise(y), 1e-12)
+    height = y.max() - background
+    half = _half_max_peak(x, y, background)
+    if height < XRR_FIT_MIN_SNR * noise or half is None:
+        raise XrrSampleFailed(f"flat top fit: no peak above the noise (height {height:.3g}, noise {noise:.3g})")
+    centre0, width0 = half
+    width0 = max(width0, 2 * step)
+    middle = _np.abs(x - centre0) <= width0 / 4
+    top0 = float(y[middle].mean()) if middle.any() else float(y.max())
+
+    result = None
+    message = ""
+    try:
+        from scipy.optimize import curve_fit
+        p, cov = curve_fit(_flat_top, x, y, p0=[top0 - background, centre0, width0, 2 * step, background],
+                           maxfev=10000)
+        errors = _np.sqrt(_np.diag(cov)) if _np.all(_np.isfinite(cov)) else _np.full(5, _np.inf)
+        fit_height, position, width, edge, fit_background = p
+        width = abs(width)
+        checks = [
+            (fit_height > 0, "negative height"),
+            (x[0] <= position - width / 2 and position + width / 2 <= x[-1], "sides outside the scan"),
+            (step <= width <= span, f"width {width:.4g} outside [{step:.3g}, {span:.3g}]"),
+            (_np.isfinite(errors[0]) and errors[0] < 0.1 * fit_height, "height not determined"),
+        ]
+        failed = [text for ok, text in checks if not ok]
+        if failed:
+            message = "flat top fit rejected: " + "; ".join(failed)
+        else:
+            result = {"position": float(position), "position_error": float(errors[1]),
+                      "fwhm": float(width), "height": float(fit_height),
+                      "background": float(fit_background), "method": "flat top", "message": ""}
+    except Exception as e:
+        message = f"flat top fit failed: {e}"
+    if result is None:
+        result = {"position": float(centre0), "position_error": None, "fwhm": float(width0),
+                  "height": top0 - background, "background": background, "method": "half-max",
+                  "message": message}
+    _report(label, axis_name, result)
     return result
 
 

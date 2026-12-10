@@ -21,7 +21,7 @@ def monochromator_check():
 
 def transmission_direct_beam():
     plotselect(detc)
-    umv(vg4,0.05)
+    umv(vg4, XRR_VG4_FINE_MM)
     godb()
     umv(bg1,0)
     dscan(psi,-.02,.02,50,1)
@@ -33,7 +33,7 @@ def beam_size_from_vzpi_scan():
     """
     print(f"Entering: beam_size_from_vzpi_scan")
     xrr_plot.yscale = "linear"
-    umv(vg4, 0.05)
+    umv(vg4, XRR_VG4_FINE_MM)
     for bg1_pos in [.1,.2,.3,.4,.5,.6,.7,.8,.9,1.]:
         newdataset(f"run3_bg1_{bg1_pos:.1f}") 
         filters.auto()

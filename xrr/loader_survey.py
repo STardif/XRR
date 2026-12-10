@@ -54,7 +54,7 @@ def _blocked_zones(y_positions, y, min_contrast=0.5):
 
 
 def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct=0.1, fast=True,
-                   manual_attenuators=14, vg4_gap=0.05, vypi_range=None, log=None):
+                   manual_attenuators=14, vg4_gap=XRR_VG4_FINE_MM, vypi_range=None, log=None):
     """
     Scan vypi across the loaders in the direct beam and report the blocked zone of each km.
 

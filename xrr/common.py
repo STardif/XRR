@@ -11,6 +11,12 @@ f = flint()
 xrr_plot = f.get_live_plot("curve")
 
 
+# Slit and attenuator settings shared by the alignment, the direct beam scans and the checks
+XRR_VG4_FINE_MM = 0.05      # vg4 for the height, fine bg1, vxpi, vypi and direct beam scans
+XRR_VG4_COARSE_MM = 0.6     # vg4 for the coarse bg1 scan
+XRR_FIL_DIRECT_BEAM = 15    # attenuators put in (manual) before psi goes to the direct beam (godb)
+
+
 class XrrSampleFailed(Exception):
     """
     Raised when a sample cannot be aligned or measured. In run_sheet the sample is then
@@ -67,9 +73,10 @@ def goto_xrr_position(memposition_obj, position_name):
 
 
 def godb():
-    filters.manu()                                                                                                                                                       
-    try_to_move_filters(15)                                                                                                                                                           
-    umv(psi,0)                                                                                                                                                           
+    """psi to the direct beam (0) behind XRR_FIL_DIRECT_BEAM attenuators, then automatic attenuators."""
+    filters.manu()
+    try_to_move_filters(XRR_FIL_DIRECT_BEAM)
+    umv(psi,0)
     filters.auto()
 
 
