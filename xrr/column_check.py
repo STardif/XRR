@@ -1,10 +1,14 @@
 """
 Column height check: compare the height of each loader's column of samples, measured with
 two vzpi scans in the direct beam (one at each end of the column), with the sum of the
-thicknesses in the sample sheet.
+thicknesses in its sheet.
 
-    check_column_height("/path/samples.xlsx", "/path/loaders.yml")              # every loader
-    check_column_height("/path/samples.xlsx", "/path/loaders.yml", loaders=[2])  # some loaders
+    stacks = {1: "/path/FR_20261211.xlsx:SiSi", 2: "/path/FR_20261211.xlsx:SipSiC"}
+    check_column_height(stacks, "/path/loaders.yml")              # every mounted loader
+    check_column_height(stacks, "/path/loaders.yml", loaders=[2])  # some loaders
+    check_column_height("/path/mounting.yml", "/path/loaders.yml")
+
+stacks: the same as for run_sheet (dict or mounting YAML file).
 
 Geometry (motor coordinates, sign-agnostic): slot 1's interface is at the loader's vzpi,
 the next slots follow in the direction vzpi_direction. The column then spans
@@ -21,7 +25,7 @@ Scans follow the convention of the alignment functions:
     fast=False  step scan (dscan, 0.3-0.7 s motor overhead per point), automatic
                 attenuators, dead-time corrected counter detc
 
-The sheet must list the whole column (every slot from 1 to the last sample in the loader).
+Each sheet must list the whole column (every slot from 1 to the top sample).
 """
 
 import numpy as _np
@@ -109,12 +113,13 @@ def _scan_column_end(estimate, outside_sign, margin, npts, ct, fast):
     return _find_column_end(z, y, outside_sign)
 
 
-def check_column_height(sheet, loader_file, loaders=None, margin=0.5, npts=100, ct=0.1,
+def check_column_height(stacks, loader_file, loaders=None, margin=0.5, npts=100, ct=0.1,
                         fast=True, manual_attenuators=14, vg4_gap=0.05, tolerance=None, log=None):
     """
     Measure the height of each loader's column and compare it with the sheet.
 
-    loaders:             list of loader numbers to check (default: every loader in the sheet)
+    stacks:              {loader: "file[:sheet]"} or mounting YAML file, as for run_sheet
+    loaders:             list of loader numbers to check (default: every mounted loader)
     margin, npts, ct:    each end is scanned over vzpi estimate +/- margin (mm)
     fast:                continuous scans with det (default) or step scans with detc
     manual_attenuators:  fixed attenuation for the direct beam in fast mode (as align_vypi)
@@ -125,13 +130,13 @@ def check_column_height(sheet, loader_file, loaders=None, margin=0.5, npts=100, 
     """
     tolerance = XRR_COLUMN_TOLERANCE_MM if tolerance is None else tolerance
     loader_table, direction = read_loader_file(loader_file)
-    samples = read_sample_sheet(sheet)
-    check_sheet(samples, loader_table)  # same checks as run_sheet (slots 1..N, no gap)
-    in_sheet = sorted({s.loader for s in samples})
-    loaders = in_sheet if loaders is None else list(loaders)
-    unknown = [l for l in loaders if l not in in_sheet]
+    samples, sources, _ = read_stacks(stacks)
+    check_samples(samples, loader_table)  # same checks as run_sheet (slots 1..N, no gap)
+    mounted = sorted(sources)
+    loaders = mounted if loaders is None else list(loaders)
+    unknown = [l for l in loaders if l not in mounted]
     if unknown:
-        raise ValueError(f"loader(s) {unknown} not in the sheet (sheet has {in_sheet})")
+        raise ValueError(f"loader(s) {unknown} not mounted (mounted: {mounted})")
 
     results = []
     for loader in loaders:
@@ -140,9 +145,10 @@ def check_column_height(sheet, loader_file, loaders=None, margin=0.5, npts=100, 
         expected = sum(s.thickness_mm for s in column)
         end_a_est = table["vzpi"] - direction * column[0].thickness_mm / 2
         end_b_est = end_a_est + direction * expected
-        result = {"loader": loader, "samples": len(column), "expected_mm": round(expected, 4),
+        result = {"loader": loader, "source": sources[loader], "samples": len(column),
+                  "expected_mm": round(expected, 4),
                   "end_a_est": round(end_a_est, 4), "end_b_est": round(end_b_est, 4)}
-        print(GREEN(f"\n=== loader {loader}: {len(column)} samples, expected height "
+        print(GREEN(f"\n=== loader {loader} ({sources[loader]}): {len(column)} samples, expected height "
                     f"{expected:.3f} mm ==="))
         try:
             umv(vypi, table["vypi"], vxpi, table["vxpi"], bg1, 0)

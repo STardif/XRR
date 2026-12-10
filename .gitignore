@@ -8,3 +8,7 @@ __pycache__/
 
 # Local resume notes and copies of BLISS session files: never commit
 temp/
+
+# Real sample sheets used as examples: keep local; only the generic template is tracked
+examples/*.xlsx
+!examples/stacks_template.xlsx

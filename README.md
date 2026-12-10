@@ -23,26 +23,39 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 | `xrr/macros.py` | Complete macros over sample series (optics checks + alignment + measurement) |
 | `archive/ch7886_runs.py` | Dated, experiment-specific run scripts and non-XRR scans from ch7886 — reference only, not loaded |
 | `legacy/ch7886.py` | Original macro file, unchanged |
-| `examples/` | Example sample sheet and loader file for `run_sheet` |
+| `examples/` | `stacks_template.xlsx` (one sheet per stack, generic names: copy it for a new experiment), `samples_example.csv`, mounting file and loader file for `run_sheet` |
 
-## Running a sample sheet
+## Running mounted stacks
+
+Users prepare one sheet per stack (several sheets in one Excel file, or one file per stack) without
+knowing where it will be mounted. The loader of each stack is given at mounting time:
 
 ```python
-run_sheet("/path/samples.xlsx", "/path/loaders.yml", dry_run=True)  # check the sheet, print the plan
-run_sheet("/path/samples.xlsx", "/path/loaders.yml")                # run it
-run_sheet("/path/samples.xlsx", "/path/loaders.yml", only=["P0825"]) # rerun some samples
+stacks = {1: "/path/FR_20261211.xlsx:SiSi", 2: "/path/FR_20261211.xlsx:SipSiC", 3: "/path/other.xlsx"}
+run_sheet(stacks, "/path/loaders.yml", dry_run=True)   # check everything, print the plan per loader
+run_sheet(stacks, "/path/loaders.yml")                 # run
+run_sheet(stacks, "/path/loaders.yml", only=["L02_SipSiC_18_25"])  # rerun some samples
+run_sheet("/path/mounting.yml", "/path/loaders.yml")   # same, with the assignment saved in a file
+check_column_height(stacks, "/path/loaders.yml")       # column heights against the sheets
 ```
 
-- **Sample sheet** (`.xlsx` or `.csv`, one row per sample): `loader`, `slot` (1, 2, ... in each loader, no gap),
-  `name`, `thickness_mm`, and optionally `length_mm` (default 4), `align` and `measure` (recipe names,
-  default `default_align` / `default_measure`, `none` to skip). Other columns reach the recipes in `sample.extra`.
-- **Loader file**: one mempositions entry per loader with motors `[vypi, vzpi, vxpi]`
-  (vzpi of the slot 1 interface). The same file can be opened in samplescope.
-- **Recipes** are functions `recipe(sample)` written in any macro file loaded in the session, built from the
-  elementary steps (`align_bg1_coarse2`, `align_vzpi_fine2`, `align_bg1_fine2`, `align_vxpi_converge`, ...).
-  `sample.first_in_loader` and `sample.previous` let a recipe use narrower scans within a stack.
-  Raise `XrrSampleFailed` (or any exception) to mark the sample failed: the run goes on with the next one.
-- Before a run, `check_column_height(sheet, loader_file)` scans both ends of each loader's column in the
-  direct beam and compares the measured height with the sheet (and slot 1's vzpi with the loader table).
-- Each aligned position is saved as `<name>_dial`. A CSV log (dials, vzpi step, vxpi and bg1 changes,
-  status, durations) is written next to the sheet.
+- **Sheet** (one per stack, column names in the first row): `slot` (1 = bottom-most, no gap), `name`
+  (unique in the sheet), `thickness_mm`, and optionally `length_mm` (default 4), `align` and `measure`
+  (function names, default `default_align` / `default_measure`, `none` to skip). The row under the
+  column names may describe them (skipped if its `slot` is not a number). Other columns reach the
+  recipes in `sample.extra`.
+- **Names in BLISS** are prefixed with the loader: `SiSi_17_1000` in loader 1 is `L01_SiSi_17_1000`
+  (sample, saved position `L01_SiSi_17_1000_dial`, run log).
+- **Mounting** (`examples/mounting_example.yml`): `loader: file` or `loader: file:sheet`; a file with
+  several sheets needs the sheet name.
+- **Loader file** (`examples/loaders_example.yml`): one mempositions entry per loader with motors
+  `[vypi, vzpi, vxpi]` (vzpi of the slot 1 interface). The same file can be opened in samplescope.
+- **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
+  function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
+  and `sample.previous` for narrower scans within a stack); a function whose arguments all have
+  defaults (`align`, `alignAM`, `measure`, `measureAM`) is called without any. Raise `XrrSampleFailed`
+  (or any exception) to mark the sample failed: the run goes on with the next one.
+- `check_column_height` scans both ends of each column in the direct beam and compares the measured
+  height with the sheet (and slot 1's vzpi with the loader table).
+- Each aligned position is saved as `<name>_dial` (overwritten without asking). A CSV log (source,
+  dials, vzpi step, vxpi and bg1 changes, status, durations) is written next to the mounting file.

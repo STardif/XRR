@@ -36,11 +36,16 @@ def _dial_position_name(position_name):
     return dial_name
 
 
-def save_xrr_position(memposition_obj, position_name):
+def save_xrr_position(memposition_obj, position_name, ask=True):
+    """
+    Save [vxpi, vypi, vzpi, bg1=0, the] as dial values under <position_name>_dial.
+    ask=False overwrites an existing position without asking (mpos would otherwise wait
+    for an answer at the keyboard, which blocks an unattended run).
+    """
     position_name = _dial_position_name(position_name)
     umv(bg1, 0)
     print(GREEN(f"saving [vxpi, vypi, vzpi, bg1=0, the] dial positions for {position_name}"))
-    memposition_obj.mpos(position_name,"xyz_bg1_the")
+    memposition_obj.mpos(position_name, "xyz_bg1_the", ask=ask)
 
 
 def goto_xrr_position(memposition_obj, position_name):

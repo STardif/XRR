@@ -1,19 +1,36 @@
 """
-Sample-sheet runner: align and measure every sample listed in a spreadsheet.
+Sample-sheet runner: align and measure every sample of the stacks mounted in the loaders.
 
-    run_sheet("/path/samples.xlsx", "/path/loaders.yml")              # check, then run
-    run_sheet("/path/samples.xlsx", "/path/loaders.yml", dry_run=True)  # check and print the plan only
-    run_sheet(..., only=["P0823", "P0824"])                            # rerun some samples
+    stacks = {1: "/path/FR_20261211.xlsx:SiSi",     # loader 1 <- sheet SiSi of that file
+              2: "/path/FR_20261211.xlsx:SipSiC",
+              3: "/path/other_user.xlsx"}            # single-sheet file: no sheet name needed
+    run_sheet(stacks, "/path/loaders.yml", dry_run=True)  # check everything, print the plan
+    run_sheet(stacks, "/path/loaders.yml")                # run
+    run_sheet(stacks, "/path/loaders.yml", only=["L02_SipSiC_18_25"])  # rerun some samples
+    run_sheet("/path/mounting.yml", "/path/loaders.yml")  # same, assignment saved in a file
 
-Sample sheet (.xlsx, or .csv), one row per sample, first sheet, columns:
-    loader        loader number, as in the loader file (L01 -> 1)
-    slot          position in the stack, 1, 2, 3, ... with no gap within a loader
-    name          sample name (used for newsample and the saved position)
-    thickness_mm  thickness of the assembly (e.g. 1.55 for 2 x 775 um)
+Stacks and loaders: users prepare one sheet per stack, without knowing where it will be
+mounted; the loader of each stack is given when the samples are mounted, either as a dict
+{loader number: "file" or "file:sheet"} or as a YAML file with the same content
+(relative paths are then relative to that file):
+    1: FR_20261211.xlsx:SiSi
+    2: FR_20261211.xlsx:SipSiC
+A file with several sheets must be given with the sheet name.
+
+Sample names in BLISS are prefixed with the loader: sample "SiSi_17_1000" in loader 1 is
+"L01_SiSi_17_1000" (newsample, saved position L01_SiSi_17_1000_dial, run log, only=).
+Names therefore only have to be unique within a sheet.
+
+Sheet (.xlsx/.xls, or .csv), one row per sample, column names in the first row:
+    slot          position in the stack, 1 = bottom-most, then 2, 3, ... with no gap
+    name          sample name: letters, digits, _ and -, unique in the sheet
+    thickness_mm  total thickness of the assembly (e.g. 1.55 for 2 x 775 um)
     length_mm     optional, sample length along the beam, default 4
-    align         optional, alignment recipe name, default "default_align"; "none" = no alignment
-    measure       optional, measurement recipe name, default "default_measure"; "none" = no measurement
-Any other column is passed to the recipes in sample.extra (e.g. a count time).
+    align         optional, alignment function, default "default_align"; "none" = no alignment
+    measure       optional, measurement function, default "default_measure"; "none" = no measurement
+The first row under the column names may describe the columns: it is skipped if its slot
+is not a number. Blank rows are skipped. Any other column is passed to the recipes in
+sample.extra (e.g. a count time).
 
 Loader file: mempositions YAML (same format as mpos.py writetoyaml and samplescope),
 one position per loader, motors [vypi, vzpi, vxpi] (user = dial, offsets are 0):
@@ -27,9 +44,11 @@ one position per loader, motors [vypi, vzpi, vxpi] (user = dial, offsets are 0):
         date: 10/12/2026 10:50:00
     vzpi_direction: -1                   # optional: sign of the vzpi step from slot n to n+1
 
-Recipes are plain functions taking one argument, the sample (see XrrSample). They are
-looked up by name in the BLISS session, so they can be written in any user macro file
-loaded in the session. They may return a dict, which is written to the run log.
+Recipes (the align and measure functions) are looked up by name in the BLISS session, so
+they can be written in any user macro file loaded in the session. A function with one
+required argument gets the sample (see XrrSample), e.g. default_align(sample); a function
+whose arguments all have defaults is called without any, e.g. align, alignAM, measure,
+measureAM. They may return a dict, which is written to the run log.
 A recipe signals a failed sample by raising an exception (e.g. XrrSampleFailed):
 the sample is marked failed in the log and the run goes on with the next one.
 Ctrl-C stops the run.
@@ -37,6 +56,7 @@ Ctrl-C stops the run.
 
 import csv as _csv
 import datetime as _datetime
+import inspect as _inspect
 import os as _os
 import re as _re
 import time as _time
@@ -47,17 +67,27 @@ XRR_DEFAULT_LENGTH_MM = 4.0
 XRR_DEFAULT_ALIGN = "default_align"
 XRR_DEFAULT_MEASURE = "default_measure"
 XRR_NO_RECIPE = "none"
-XRR_SHEET_COLUMNS = ("loader", "slot", "name", "thickness_mm", "length_mm", "align", "measure")
-XRR_REQUIRED_COLUMNS = ("loader", "slot", "name", "thickness_mm")
+XRR_SHEET_COLUMNS = ("slot", "name", "thickness_mm", "length_mm", "align", "measure")
+XRR_REQUIRED_COLUMNS = ("slot", "name", "thickness_mm")
+XRR_SHEET_EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv")
 XRR_THICKNESS_RANGE_MM = (0.2, 5.0)    # outside this range the sheet is refused
 XRR_POSITION_PROFILE = "xyz_bg1_the"   # mempositions profile used by save_xrr_position
 
 
+def bliss_sample_name(loader, name):
+    """Name used in BLISS for a sample of a loader: L01_<name>."""
+    return f"L{loader:02d}_{name}"
+
+
 class XrrSample:
     """
-    One row of the sample sheet, as given to the recipes.
+    One row of a stack sheet, as given to the recipes.
 
-    name, loader, slot, thickness_mm, length_mm, align, measure: from the sheet
+    name:             name in BLISS, prefixed with the loader (L01_<sheet name>)
+    sheet_name:       name as written in the sheet
+    loader:           loader number (from the mounting)
+    source:           "file:sheet" the row comes from; row_number: row in that sheet
+    slot, thickness_mm, length_mm, align, measure: from the sheet
     extra:            other columns of the sheet, as a dict
     first_in_loader:  True if no sample of this loader was aligned before in this run
     previous:         last sample of the same loader aligned in this run (dict: name, slot,
@@ -65,11 +95,14 @@ class XrrSample:
     results:          dict filled during the run (written to the log)
     """
 
-    def __init__(self, row_number, loader, slot, name, thickness_mm, length_mm, align, measure, extra):
-        self.row_number = row_number
+    def __init__(self, loader, source, row_number, slot, sheet_name, thickness_mm, length_mm,
+                 align, measure, extra):
         self.loader = loader
+        self.source = source
+        self.row_number = row_number
         self.slot = slot
-        self.name = name
+        self.sheet_name = sheet_name
+        self.name = bliss_sample_name(loader, sheet_name)
         self.thickness_mm = thickness_mm
         self.length_mm = length_mm
         self.align = align
@@ -96,11 +129,26 @@ def _is_empty(value):
     return isinstance(value, str) and value.strip() == ""
 
 
+def _is_number(value):
+    try:
+        float(value)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 def _as_int(value):
     number = float(value)
     if number != int(number):
         raise ValueError(f"{value} is not an integer")
     return int(number)
+
+
+def _as_name(value):
+    """Cell to sample name (a name typed as 25 in Excel comes back as 25.0)."""
+    if isinstance(value, float) and value == int(value):
+        value = int(value)
+    return str(value).strip()
 
 
 def _loader_number(key):
@@ -139,47 +187,132 @@ def read_loader_file(path):
     return loaders, direction
 
 
-def read_sample_sheet(path):
-    """Read the sample sheet (.xlsx/.xls with pandas, or .csv). Returns a list of XrrSample."""
+def _split_stack(spec):
+    """"file.xlsx:sheet" -> ("file.xlsx", "sheet"); "file.xlsx" -> ("file.xlsx", None)"""
+    spec = str(spec).strip()
+    if ":" in spec:
+        path, sheet = spec.rsplit(":", 1)
+        if path.lower().endswith(XRR_SHEET_EXTENSIONS):
+            return path, sheet
+    return spec, None
+
+
+def read_mounting(stacks):
+    """
+    Stack of each loader, from a dict {loader: "file[:sheet]"} or a YAML file with the same
+    content (relative paths: relative to that file, otherwise to the current directory).
+    Returns ({loader: (path, sheet or None)}, folder for the run log).
+    """
+    base = None
+    if isinstance(stacks, str):
+        import yaml
+        base = _os.path.dirname(_os.path.abspath(stacks))
+        with open(stacks) as f:
+            stacks = yaml.safe_load(f)
+        if not isinstance(stacks, dict):
+            raise ValueError(f"mounting file: expected 'loader: file[:sheet]' lines")
+    mounting = {}
+    seen = {}
+    for key, spec in stacks.items():
+        loader = key if isinstance(key, int) else _loader_number(key)
+        if loader in mounting:
+            raise ValueError(f"mounting: loader {loader} given twice")
+        path, sheet = _split_stack(spec)
+        if base is not None and not _os.path.isabs(path):
+            path = _os.path.join(base, path)
+        path = _os.path.abspath(path)
+        where = (path, sheet)
+        if where in seen:
+            raise ValueError(f"mounting: {spec} given for loaders {seen[where]} and {loader}")
+        seen[where] = loader
+        mounting[loader] = where
+    if not mounting:
+        raise ValueError("mounting: no stack given")
+    if base is None:
+        base = _os.path.dirname(mounting[min(mounting)][0])
+    return mounting, base
+
+
+def read_stack(path, sheet, loader):
+    """
+    Read one stack: a sheet of an Excel file (sheet None: the file must have only one), or a
+    .csv file. Returns a list of XrrSample for that loader. Raises ValueError with every
+    unreadable row.
+    """
     import pandas as pd
     if path.lower().endswith(".csv"):
         table = pd.read_csv(path, dtype=object)
+        source = path
     else:
-        table = pd.read_excel(path, sheet_name=0, dtype=object)
+        workbook = pd.ExcelFile(path)
+        if sheet is None:
+            if len(workbook.sheet_names) > 1:
+                raise ValueError(f"{path} has {len(workbook.sheet_names)} sheets "
+                                 f"{workbook.sheet_names}: give file:sheet")
+            sheet = workbook.sheet_names[0]
+        elif sheet not in workbook.sheet_names:
+            raise ValueError(f"{path} has no sheet {sheet!r} (sheets: {workbook.sheet_names})")
+        table = workbook.parse(sheet, dtype=object)
+        source = f"{path}:{sheet}"
     table.columns = [str(c).strip() for c in table.columns]
     missing = [c for c in XRR_REQUIRED_COLUMNS if c not in table.columns]
     if missing:
-        raise ValueError(f"{path}: missing column(s) {missing}; columns found: {list(table.columns)}")
+        raise ValueError(f"{source}: missing column(s) {missing}; columns found: {list(table.columns)}")
 
     samples = []
     errors = []
     for index, row in table.iterrows():
-        row_number = index + 2  # spreadsheet row, after the header
+        row_number = index + 2  # spreadsheet row, after the column names
         if all(_is_empty(row[c]) for c in XRR_REQUIRED_COLUMNS):
-            continue  # blank line
+            continue  # blank row
+        if index == 0 and not _is_number(row["slot"]):
+            continue  # description of the columns
         try:
-            name = str(row["name"]).strip()
-            length = row["length_mm"] if "length_mm" in table.columns else None
-            align = row["align"] if "align" in table.columns else None
-            measure = row["measure"] if "measure" in table.columns else None
-            extra = {c: row[c] for c in table.columns
-                     if c not in XRR_SHEET_COLUMNS and not _is_empty(row[c])}
+            def optional(column):
+                return row[column] if column in table.columns else None
             samples.append(XrrSample(
+                loader=loader,
+                source=source,
                 row_number=row_number,
-                loader=_as_int(row["loader"]),
                 slot=_as_int(row["slot"]),
-                name=name,
+                sheet_name=_as_name(row["name"]),
                 thickness_mm=float(row["thickness_mm"]),
-                length_mm=XRR_DEFAULT_LENGTH_MM if _is_empty(length) else float(length),
-                align=XRR_DEFAULT_ALIGN if _is_empty(align) else str(align).strip(),
-                measure=XRR_DEFAULT_MEASURE if _is_empty(measure) else str(measure).strip(),
-                extra=extra,
+                length_mm=(XRR_DEFAULT_LENGTH_MM if _is_empty(optional("length_mm"))
+                           else float(optional("length_mm"))),
+                align=(XRR_DEFAULT_ALIGN if _is_empty(optional("align"))
+                       else str(optional("align")).strip()),
+                measure=(XRR_DEFAULT_MEASURE if _is_empty(optional("measure"))
+                         else str(optional("measure")).strip()),
+                extra={c: row[c] for c in table.columns
+                       if c not in XRR_SHEET_COLUMNS and not _is_empty(row[c])},
             ))
         except Exception as e:
             errors.append(f"row {row_number}: {e}")
     if errors:
-        raise ValueError(f"{path}:\n  " + "\n  ".join(errors))
+        raise ValueError(f"{source}:\n  " + "\n  ".join(errors))
+    if not samples:
+        raise ValueError(f"{source}: no sample")
     return samples
+
+
+def read_stacks(stacks):
+    """
+    Read every stack of the mounting. Returns (samples sorted by loader and slot,
+    {loader: source}, folder for the run log). Raises ValueError listing every problem.
+    """
+    mounting, log_folder = read_mounting(stacks)
+    samples, sources, errors = [], {}, []
+    for loader in sorted(mounting):
+        path, sheet = mounting[loader]
+        try:
+            stack = read_stack(path, sheet, loader)
+            samples += stack
+            sources[loader] = stack[0].source
+        except Exception as e:
+            errors.append(f"loader {loader}: {e}")
+    if errors:
+        raise ValueError("stacks refused:\n  " + "\n  ".join(errors))
+    return _sort_samples(samples), sources, log_folder
 
 
 def _find_recipe(name):
@@ -196,18 +329,42 @@ def _find_recipe(name):
         raise ValueError(f"recipe {name!r} is not defined in the session")
     if not callable(recipe):
         raise ValueError(f"recipe {name!r} is not a function")
+    _recipe_takes_sample(recipe, name)
     return recipe
 
 
-def check_sheet(samples, loaders, positions=None):
+def _recipe_takes_sample(recipe, name="recipe"):
     """
-    Check the whole sheet before anything moves. Raises ValueError listing every problem.
+    True if the recipe has one required argument (it gets the sample), False if all its
+    arguments have defaults (called without any). More than one required: refused.
+    """
+    try:
+        parameters = _inspect.signature(recipe).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    required = [p for p in parameters
+                if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    if len(required) > 1:
+        raise ValueError(f"recipe {name!r} needs {len(required)} arguments "
+                         f"({', '.join(p.name for p in required)}): it may take only the sample")
+    return len(required) == 1
+
+
+def _call_recipe(recipe, sample):
+    if _recipe_takes_sample(recipe):
+        return recipe(sample)
+    return recipe()
+
+
+def check_samples(samples, loaders, positions=None):
+    """
+    Check every stack before anything moves. Raises ValueError listing every problem.
     """
     errors = []
     names = {}
     for s in samples:
-        where = f"row {s.row_number} ({s.name})"
-        if not _re.fullmatch(r"[A-Za-z0-9_\-]+", s.name):
+        where = f"{s.source} row {s.row_number} ({s.sheet_name})"
+        if not _re.fullmatch(r"[A-Za-z0-9_\-]+", s.sheet_name):
             errors.append(f"{where}: name may only contain letters, digits, _ and -")
         if s.name in names:
             errors.append(f"{where}: name already used in row {names[s.name]}")
@@ -228,14 +385,15 @@ def check_sheet(samples, loaders, positions=None):
             except ValueError as e:
                 errors.append(f"{where}: {e}")
 
-    # slots: 1, 2, 3, ... with no gap and no repeat within each loader, so the vzpi
+    # slots: 1, 2, 3, ... with no gap and no repeat within each stack, so the vzpi
     # of each sample can be estimated from the thicknesses of the samples below it
     for loader in sorted({s.loader for s in samples}):
-        slots = sorted(s.slot for s in samples if s.loader == loader)
+        stack = [s for s in samples if s.loader == loader]
+        slots = sorted(s.slot for s in stack)
         if slots != list(range(1, len(slots) + 1)):
-            errors.append(f"loader {loader}: slots must be 1 to {len(slots)} with no gap "
-                          f"or repeat, found {slots} (keep a row with align and measure "
-                          f"'none' for a sample not to measure)")
+            errors.append(f"loader {loader} ({stack[0].source}): slots must be 1 to {len(slots)} "
+                          f"with no gap or repeat, found {slots} (keep a row with align and "
+                          f"measure 'none' for a sample not to measure)")
 
     if positions is not None:
         profiles = getattr(positions, "_profile", None)
@@ -244,7 +402,7 @@ def check_sheet(samples, loaders, positions=None):
                           f"(define it with pdef)")
 
     if errors:
-        raise ValueError("sample sheet refused:\n  " + "\n  ".join(errors))
+        raise ValueError("stacks refused:\n  " + "\n  ".join(errors))
 
 
 def _sort_samples(samples):
@@ -261,14 +419,17 @@ def _estimated_vzpi(sample, samples, loaders, direction):
     return vzpi
 
 
-def _print_plan(samples, loaders, direction):
-    print(GREEN(f"{len(samples)} sample(s) in {len({s.loader for s in samples})} loader(s):"))
-    print(f"{'loader':>6} {'slot':>4}  {'name':<20} {'thick':>6} {'length':>6} "
-          f"{'vypi':>9} {'vzpi est':>9}  align / measure")
-    for s in samples:
-        print(f"{s.loader:>6} {s.slot:>4}  {s.name:<20} {s.thickness_mm:>6.3f} {s.length_mm:>6.2f} "
-              f"{loaders[s.loader]['vypi']:>9.3f} {_estimated_vzpi(s, samples, loaders, direction):>9.3f}"
-              f"  {s.align} / {s.measure}")
+def _print_plan(samples, sources, loaders, direction):
+    print(GREEN(f"{len(samples)} sample(s) in {len(sources)} loader(s):"))
+    for loader in sorted(sources):
+        stack = [s for s in samples if s.loader == loader]
+        height = sum(s.thickness_mm for s in stack)
+        print(GREEN(f"\nloader {loader} <- {sources[loader]}: {len(stack)} samples, "
+                    f"column {height:.3f} mm, vypi {loaders[loader]['vypi']:.3f}"))
+        print(f"  {'slot':>4}  {'name in BLISS':<30} {'thick':>6} {'length':>6} {'vzpi est':>9}  align / measure")
+        for s in stack:
+            print(f"  {s.slot:>4}  {s.name:<30} {s.thickness_mm:>6.3f} {s.length_mm:>6.2f} "
+                  f"{_estimated_vzpi(s, samples, loaders, direction):>9.3f}  {s.align} / {s.measure}")
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +468,7 @@ def _dataset_folder():
         return ""
 
 
-_XRR_LOG_FIELDS = ("name", "loader", "slot", "status", "error", "start", "align_s", "measure_s",
+_XRR_LOG_FIELDS = ("name", "sheet_name", "source", "loader", "slot", "status", "error", "start", "align_s", "measure_s",
                    "vxpi", "vypi", "vzpi", "bg1", "vzpi_step", "vzpi_step_expected",
                    "vxpi_change", "bg1_change", "position_name", "dataset", "recipe_results")
 
@@ -341,17 +502,19 @@ def _go_to_start(sample, samples, loaders, direction, current_vypi):
     return target_vypi
 
 
-def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=None):
+def run_sheet(stacks, loader_file, positions=None, dry_run=False, only=None, log=None):
     """
-    Align and measure every sample of the sheet, in loader then slot order.
+    Align and measure every sample of the mounted stacks, in loader then slot order.
 
-    sheet:        sample sheet (.xlsx or .csv), see the module docstring
+    stacks:       {loader number: "file" or "file:sheet"}, or a YAML file with the same
+                  content (see the module docstring)
     loader_file:  loader positions (mempositions YAML)
     positions:    mempositions object where the aligned positions are saved as <name>_dial
-                  (default: the session's `pos`)
-    dry_run:      check the sheet and print the plan, move nothing
-    only:         list of sample names to run (the others are skipped), e.g. to rerun failures
-    log:          run log (CSV), default: next to the sheet, <sheet>_run_<date>.csv
+                  (default: the session's `pos`); existing positions are overwritten
+    dry_run:      check everything and print the plan, move nothing
+    only:         list of BLISS sample names (L01_...) to run, the others are skipped
+    log:          run log (CSV), default: xrr_run_<date>.csv next to the mounting file
+                  (or the first stack file)
     """
     if positions is None:
         positions = globals().get("pos")
@@ -362,20 +525,20 @@ def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=
             raise ValueError("no position database: pass positions=<mempositions object>")
 
     loaders, direction = read_loader_file(loader_file)
-    samples = _sort_samples(read_sample_sheet(sheet))
-    check_sheet(samples, loaders, positions)
+    samples, sources, log_folder = read_stacks(stacks)
+    check_samples(samples, loaders, positions)
     if only is not None:
         unknown = [n for n in only if n not in {s.name for s in samples}]
         if unknown:
-            raise ValueError(f"only: unknown sample name(s) {unknown}")
-    _print_plan(samples, loaders, direction)
+            raise ValueError(f"only: unknown sample name(s) {unknown} (use the BLISS names, L01_...)")
+    _print_plan(samples, sources, loaders, direction)
     if dry_run:
-        print(GREEN("dry run: sheet accepted, nothing moved"))
+        print(GREEN("\ndry run: stacks accepted, nothing moved"))
         return
 
     if log is None:
         stamp = _datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        log = f"{_os.path.splitext(sheet)[0]}_run_{stamp}.csv"
+        log = _os.path.join(log_folder, f"xrr_run_{stamp}.csv")
     print(GREEN(f"run log: {log}"))
 
     previous_by_loader = {}  # loader -> last aligned sample of this loader (see XrrSample)
@@ -389,7 +552,8 @@ def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=
 
         sample.previous = previous_by_loader.get(sample.loader)
         sample.first_in_loader = sample.previous is None
-        row = {"name": sample.name, "loader": sample.loader, "slot": sample.slot,
+        row = {"name": sample.name, "sheet_name": sample.sheet_name, "source": sample.source,
+               "loader": sample.loader, "slot": sample.slot,
                "start": _datetime.datetime.now().isoformat(timespec="seconds")}
         print(GREEN(f"\n=== {sample.name}: loader {sample.loader}, slot {sample.slot} ==="))
 
@@ -401,12 +565,14 @@ def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=
             if align_recipe is not None:
                 newdataset("alignment")
                 t0 = _time.time()
-                result = align_recipe(sample)
+                result = _call_recipe(align_recipe, sample)
                 row["align_s"] = round(_time.time() - t0)
                 if isinstance(result, dict):
                     sample.results.update(result)
 
-                save_xrr_position(positions, sample.name)  # moves bg1 to 0, saves dials
+                # moves bg1 to 0 and saves the dials; overwrites without asking (a question
+                # at the keyboard would block an unattended run)
+                save_xrr_position(positions, sample.name, ask=False)
                 row["position_name"] = _dial_position_name(sample.name)
                 dials = _dials()
                 row.update({k: round(v, 5) for k, v in dials.items()})
@@ -430,7 +596,7 @@ def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=
                 newdataset("measurement")
                 row["dataset"] = _dataset_folder()
                 t0 = _time.time()
-                result = measure_recipe(sample)
+                result = _call_recipe(measure_recipe, sample)
                 row["measure_s"] = round(_time.time() - t0)
                 if isinstance(result, dict):
                     sample.results.update(result)
@@ -460,5 +626,5 @@ def run_sheet(sheet, loader_file, positions=None, dry_run=False, only=None, log=
                 f"{len(summary['skipped'])} skipped (log: {log})"))
     if summary["failed"]:
         print(RED(f"failed: {summary['failed']}"))
-        print(f"rerun them with: run_sheet({sheet!r}, {loader_file!r}, only={summary['failed']!r})")
+        print(f"rerun them with: run_sheet({stacks!r}, {loader_file!r}, only={summary['failed']!r})")
     return summary

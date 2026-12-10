@@ -1,7 +1,6 @@
-loader,slot,name,thickness_mm,length_mm,align,measure,comment
-1,1,P0823,1.55,,,,first sample of loader 1
-1,2,P0824,1.55,,,,
-1,3,P0825,1.55,4,alignAM_recipe,,user recipe defined in a macro file
-1,4,P0826,1.55,,none,none,kept in the stack but not measured
-2,1,AlN01,1.45,5,,,
-2,2,AlN02,1.45,5,,,
+slot,name,thickness_mm,length_mm,align,measure,comment
+1 is bottom-most,letters digits _ -,total thickness,default 4 mm,default default_align,default default_measure,
+1,P0823,1.55,,,,bottom-most sample
+2,P0824,1.55,,,,
+3,P0825,1.55,4,alignAM,measureAM,functions without argument work too
+4,P0826,1.55,,none,none,kept in the stack but not measured
