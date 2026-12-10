@@ -354,14 +354,14 @@ _mposbase:
   L01:
     profile: loader
     motlist: [vypi, vzpi, vxpi]
-    motpos: [23.65, 73.35, 10.0]     # vypi of the loader, bottom of the column, far end
+    motpos: [23.65, 74.9, 10.0]      # vypi of the loader, bottom of the column, far end
     date: 10/12/2026 17:53:39
   ...
 vzpi_direction: -1                   # vzpi step from slot n to n+1
 \end{lstlisting}
 
-Its initial values come from the km table (vypi) and from the 2025 run (bottom of the column
-at vzpi 73.35). Values are matched to the motors by name, not by order. An entry may give
+Its initial values come from the km table (vypi) and from the 2025 and 2026 runs (bottom of
+the column at vzpi 74.9, just below the vzpi travel limit of 75). Values are matched to the motors by name, not by order. An entry may give
 only some of the motors; a loader missing from the file, or a motor missing from an entry,
 takes the km table value. \texttt{run\_sheet} and \texttt{check\_column\_height} use the
 default file unless another one is given as second argument:
@@ -879,7 +879,7 @@ Name & Value & Meaning \\
 \texttt{XRR\_THICKNESS\_RANGE\_MM} & (0.2, 5) & accepted thicknesses \\
 \texttt{XRR\_KM\_NUMBERS} & 1--13 & loader (kinematic mount) numbers \\
 \texttt{XRR\_KM\_VXPI\_FAR\_END\_MM} & 10 & far end of the samples ($\pm$) \\
-\texttt{XRR\_LOADER\_BASE\_VZPI} & 73.35 & bottom of the column when the loader file gives none \\
+\texttt{XRR\_LOADER\_BASE\_VZPI} & 74.9 & bottom of the column when the loader file gives none \\
 \texttt{XRR\_VZPI\_DIRECTION} & $-1$ & vzpi step from slot n to n+1 \\
 \texttt{XRR\_DEFAULT\_LOADER\_FILE} & & \texttt{loaders/loaders\_gmt.yaml} \\
 \texttt{XRR\_POSITION\_PROFILE} & & \texttt{xyz\_bg1\_the} \\
@@ -943,7 +943,7 @@ The runner, the column check and the survey have been written and checked for sy
 \begin{itemize}
 \item a dry run reads the real sheets (pandas and openpyxl in the session);
 \item the conversion of the km table to vypi user positions (sign and offset of vypi);
-\item the bottom of the column (vzpi 73.35) with \texttt{check\_column\_height};
+\item the bottom of the column (vzpi 74.9) with \texttt{check\_column\_height};
 \item the channel names of the motors after a continuous scan, and the attenuation 14 for
       the direct beam scans;
 \item the vypi survey on a few loaders before relying on its suggestions.
@@ -962,8 +962,9 @@ numbers:
 \begin{itemize}
 \item vzpi step between neighbours: $-1.552 \pm 0.003$~mm (assemblies of 2 $\times$
       0.775~mm), confirming the vzpi direction $-1$;
-\item bottom of the column of the Axel loader (slot 1 interface 72.57 plus half its
-      thickness): vzpi 73.35;
+\item bottom of the column: vzpi 74.90 for the Axel loader (Axel\_01, at 72.57, sat in slot 2:
+      the bottom sample was not measured) and 74.98 for the FR\_SiN loader; in February 2026,
+      74.91 (km 2) and 74.88 (km 4). The default 74.9 lies just below the vzpi travel limit (75);
 \item bg1 dial between neighbours: usually below 0.07$^\circ$, once 0.35$^\circ$;
 \item vxpi between neighbours: up to about 0.6~mm; aligned vxpi 7.7 to 8.3 for 4~mm samples
       in the first row (expected 8.0);
