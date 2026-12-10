@@ -18,7 +18,9 @@ the next slots follow in the direction vzpi_direction. The column then spans
     end B (last slot)    = end A + direction * sum of the thicknesses
 At each end, vzpi is scanned over +/- margin with bg1 at 0: the beam is blocked inside the
 column and passes outside it. The end is where the intensity crosses half way between the
-blocked and the free levels.
+blocked and the free levels. The bottom of the column (74.9) is close to the vzpi travel
+limit (75.2 after refcage): a window that would pass a limit of vzpi (vzpi.limits) is
+shifted inside it, XRR_COLUMN_LIMIT_GAP_MM away, keeping its width.
 
 Scans follow the convention of the alignment functions:
     fast=True   continuous scan (fdscan), attenuators in manual mode, raw counter det
@@ -34,6 +36,7 @@ import numpy as _np
 
 
 XRR_COLUMN_TOLERANCE_MM = 0.1   # |measured - expected height| above which a column is flagged
+XRR_COLUMN_LIMIT_GAP_MM = 0.02  # closest approach of a column scan to a vzpi limit
 
 
 # _last_scan and _scan_values: see fitting.py
@@ -72,13 +75,34 @@ def _find_column_end(z, y, outside_sign, min_contrast=0.5):
     return position, contrast
 
 
+def _column_scan_window(estimate, margin, limits, gap=None):
+    """
+    (low, high) vzpi of the scan of a column end: estimate +/- margin, shifted inside
+    limits (vzpi.limits) by at least gap, the width kept (reduced only if the travel is
+    shorter than the window).
+    """
+    gap = XRR_COLUMN_LIMIT_GAP_MM if gap is None else gap
+    lowest, highest = min(limits) + gap, max(limits) - gap
+    low, high = estimate - margin, estimate + margin
+    if high > highest:
+        low, high = low - (high - highest), highest
+    if low < lowest:
+        low, high = lowest, min(high + (lowest - low), highest)
+    return low, high
+
+
 def _scan_column_end(estimate, outside_sign, margin, npts, ct, fast):
-    umv(vzpi, estimate)
+    low, high = _column_scan_window(estimate, margin, vzpi.limits)
+    if (low, high) != (estimate - margin, estimate + margin):
+        print(ORANGE(f"column end near the vzpi limits {vzpi.limits}: scanning vzpi "
+                     f"{low:.3f} to {high:.3f} (estimate {estimate:.3f})"))
+    centre, half_width = (low + high) / 2, (high - low) / 2
+    umv(vzpi, centre)
     if fast:
-        fdscan(vzpi, -margin, margin, npts, ct)
+        fdscan(vzpi, -half_width, half_width, npts, ct)
         counter = det
     else:
-        dscan(vzpi, -margin, margin, npts, ct)
+        dscan(vzpi, -half_width, half_width, npts, ct)
         counter = detc
     scan = _last_scan()
     z = _scan_values(scan, vzpi)

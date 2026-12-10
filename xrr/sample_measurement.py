@@ -8,7 +8,6 @@ XRR_DEFAULT_LENGTH_MM = 4.0       # sample length along the beam (also the sheet
 XRR_MON4_DARK_CPS = 2000          # mon4 dark counts per second (ihma802, shutter closed: 2015-2020)
 XRR_DIRECT_BEAM_AMP = 64351       # detc / (mon4 - dark) at psi = 0, beam through the aligned sample;
                                   # ihma726: 58-80 k (median 65 k)
-XRR_DIRECT_BEAM_AMP_AM = 44137    # measureAM; ihma802: AM_N2_0V 44-45 k, the other AM 64-87 k
 XRR_BEAM_SIZE_MM = 0.042          # vertical beam size on the sample (beam_size_from_vzpi_scan)
 XRR_PROCESSOR_ZRANGE = 100        # inverse FT: z range
 XRR_PROCESSOR_QMAX = 1.0          # clean signal: maximum q (1/A)
@@ -70,11 +69,11 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     dark_current None: XRR_CALIBRATION (XRR_MON4_DARK_CPS or the last measure_dark_current).
     direct_beam_amp (detc / (mon4 - dark) at psi = 0, the beam through the aligned sample):
         None     XRR_CALIBRATION (XRR_DIRECT_BEAM_AMP or the last measure_direct_beam_amp)
-        "fit"    measured now on this sample: transmission_direct_beam() and its fit
+        "fit"    measured now on this sample: transmission_direct_beam(count_time) and its fit
                  (measure_direct_beam_amp); the direct_beam scan is then not repeated
         "scan"   left to the processor: the point nearest psi = 0 of the specular scan
         a number that value
-    direct_beam: run transmission_direct_beam() before the XRR scans.
+    direct_beam: run transmission_direct_beam(count_time) before the XRR scans.
     """
     bg_psi_start = psi_start if bg_psi_start is None else bg_psi_start
     bg_psi_stop = psi_stop if bg_psi_stop is None else bg_psi_stop
@@ -86,7 +85,8 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     dark_current = XRR_CALIBRATION["dark_current"] if dark_current is None else dark_current
     if isinstance(direct_beam_amp, str):
         if direct_beam_amp == "fit":
-            direct_beam_amp = measure_direct_beam_amp(dark_current=dark_current, update=False)
+            direct_beam_amp = measure_direct_beam_amp(dark_current=dark_current, update=False,
+                                                      count_time=count_time)
             direct_beam = False
         elif direct_beam_amp == "scan":
             direct_beam_amp = None  # the processor estimates it from the scan
@@ -95,7 +95,7 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     elif direct_beam_amp is None:
         direct_beam_amp = XRR_CALIBRATION["direct_beam_amp"]
     if direct_beam:
-        transmission_direct_beam()
+        transmission_direct_beam(count_time=count_time)
     plotselect(detc)
     xrr_processor.sample_length = sample_length
     xrr_processor.direct_beam_amp = direct_beam_amp
@@ -148,23 +148,24 @@ def measure_dark_current(count_time=None, update=True, shutters=None):
     return dark
 
 
-def measure_direct_beam_amp(scan=None, dark_current=None, update=True):
+def measure_direct_beam_amp(scan=None, dark_current=None, update=True, count_time=1):
     """
     direct_beam_amp from the direct beam scan: detc / (mon4 - dark_current * count time),
     fitted over psi with fit_flat_top_xy (the beam seen through the vg4 slit has a flat top);
     the amplitude is the top of the fit (height + background). scan None: run transmission_direct_beam() first (sample in place at
     bg1 = 0, vg4 XRR_VG4_FINE_MM, as the psi = 0 point of the XRR scan); otherwise use that
-    scan. update: store it in XRR_CALIBRATION (used by measure). Returns the amplitude.
+    scan. count_time: of the direct beam scan run here (as the XRR scan to be normalised).
+    update: store it in XRR_CALIBRATION (used by measure). Returns the amplitude.
     Raises XrrSampleFailed if no peak is found.
     """
     dark_current = XRR_CALIBRATION["dark_current"] if dark_current is None else dark_current
     if scan is None:
-        transmission_direct_beam()
+        transmission_direct_beam(count_time=count_time)
         scan = _last_scan()
     psi_values = _scan_values(scan, psi)
     det_values = _scan_values(scan, detc)
     mon_values = _scan_values(scan, mon4)
-    count_time = scan.scan_info.get("count_time", 1)
+    count_time = scan.scan_info.get("count_time", count_time)
     n = min(len(psi_values), len(det_values), len(mon_values))
     monitor = mon_values[:n] - dark_current * count_time
     keep = _np.isfinite(psi_values[:n]) & _np.isfinite(det_values[:n]) & (monitor > 0)
@@ -195,12 +196,3 @@ def _print_processor_settings():
             values.append(f"{name} ? ({e})")
     print(CYAN("xrr_processor (from the session): " + ", ".join(values)))
 
-
-def measureAM():
-    """
-    AM samples: finer, shorter specular scan; short background scan below the sample.
-    direct_beam_amp XRR_DIRECT_BEAM_AMP_AM (44137) matches only AM_N2_0V in ihma802.
-    """
-    measure(psi_stop=4, npts=2100, count_time=.5,
-            bg_psi_start=.5, bg_psi_stop=4, bg_npts=100, bg_offset=-.05,
-            direct_beam_amp=XRR_DIRECT_BEAM_AMP_AM)

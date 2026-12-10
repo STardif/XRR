@@ -17,9 +17,10 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 | `xrr/common.py` | Shared helpers: Flint plot handle, attenuators (`try_to_move_filters`, `godb`), stored sample positions |
 | `xrr/fitting.py` | Checked fits for the alignment scans: `fit_peak` (Gaussian, e.g. vzpi at bg1 ±0.3) and `fit_edge` (error-function step, e.g. vypi); result rejected if outside the scan or implausible, half-height estimate as fallback, `XrrSampleFailed` if nothing usable; scan channel helpers |
 | `xrr/optics_alignment.py` | Optics/beam: mirror (`tunemir`), monochromator check, direct beam, beam size |
-| `xrr/sample_alignment.py` | Sample alignment: `bg1` (θ), `vzpi` (height), `vxpi` (along beam), `vypi` (transverse), full sequences (`align`, `fast_align`, `alignAM`) |
-| `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks`, `measure`, `measureAM`) |
-| `xrr/runner.py` | Sample-sheet runner (`run_sheet`): checks a spreadsheet of samples, then aligns, saves and measures each one with the recipes it names; default recipes `default_align`, `default_measure` |
+| `xrr/sample_alignment.py` | Sample alignment: `bg1` (θ), `vzpi` (height), `vxpi` (along beam), `vypi` (transverse), the sequence `align` |
+| `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks`, `measure`), dark current and direct beam calibration |
+| `xrr/recipes.py` | Recipes named in the sheets: defaults `default_align`, `default_measure`, shortcuts `fast_align`, `alignAM`, `measureAM`, and commented templates `custom_align` / `custom_measure` with every parameter written out, to copy and edit |
+| `xrr/runner.py` | Sample-sheet runner (`run_sheet`): checks a spreadsheet of samples, then aligns, saves and measures each one with the recipes it names |
 | `xrr/column_check.py` | `check_column_height`: measures each loader's column height with two direct-beam vzpi scans (one at each end) and compares it with the sum of the thicknesses in the sheet; also gives the slot 1 interface vzpi |
 | `xrr/loader_survey.py` | `survey_loaders`: one vypi scan in the direct beam to find every mounted loader; `set_loader_vypi` writes the result to the loader file |
 | `loaders/loaders_gmt.yaml` | Default loader file: vypi, column bottom and far end of each kinematic mount (km table values until measured) |
@@ -65,7 +66,8 @@ check_column_height(stacks)                      # column heights against the sh
   single loader is narrow): `survey_loaders()` scans vypi across all loaders in the direct beam and
   suggests the centre of each loader's blocked zone; `set_loader_vypi({km: vypi, ...})` writes it
   to the loader file once and for all.
-- **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
+- **Recipes** (`xrr/recipes.py`): functions named in the sheet, written in any macro file loaded in
+  the session; start from the commented `custom_align` / `custom_measure` templates. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
   and `sample.previous` for narrower scans within a stack); a function whose arguments all have
   defaults (`align`, `alignAM`, `measure`, `measureAM`) is called without any. Raise `XrrSampleFailed`

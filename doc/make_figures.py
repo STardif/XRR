@@ -156,26 +156,49 @@ def column():
 
 
 def vxpi_principle():
-    fig, ax = plt.subplots(figsize=(4.2, 2.6))
-    ax.grid(False); ax.axis("off"); ax.set_aspect("equal")
-    ax.set_xlim(-6, 6); ax.set_ylim(-2.2, 2.4)
-    d = 2.0  # rotation axis offset from the illuminated centre
-    for ang, c, lab in ((-12, BLUE, "bg1 = -δ"), (12, ORANGE, "bg1 = +δ")):
-        a = np.deg2rad(ang)
-        xs = np.array([-4, 4])
-        ax.plot(xs * np.cos(a) - 0 * np.sin(a) + 0, xs * np.sin(a), color=c, lw=2, label=lab)
-        cx, cy = d * np.cos(a), d * np.sin(a)
-        ax.plot([cx], [cy], "o", color=c, ms=5)
-    ax.plot([0], [0], marker="+", color=INK, ms=10, mew=1.5)
-    ax.text(-1.0, -1.1, "rotation axis", ha="right", fontsize=7.5)
-    ax.plot([-6, 6], [0, 0], color=INK2, lw=0.8, ls="--")
-    ax.text(-5.9, 0.15, "beam", fontsize=7, color=INK2)
-    ax.annotate("", xy=(d, 2 * np.sin(np.deg2rad(12))), xytext=(d, -2 * np.sin(np.deg2rad(12)) + 0.0),
+    """
+    (a) the sample centre (cross, illuminated by the beam) is a distance d from the bg1
+    rotation axis (circles, the same point for both angles): tilting by -delta and +delta moves
+    the centre down and up, and the two vzpi alignments differ by about 2 d delta.
+    (b) after vxpi is moved by d, the centre is on the axis: no height change with bg1.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(7.6, 2.7))
+    delta = 12        # deg, exaggerated
+    d = 2.0           # distance from the rotation axis to the sample centre
+    half = 4.0        # half length of the sample
+    for ax, offset, title in ((axes[0], d, "(a) before: centre d from the rotation axis"),
+                              (axes[1], 0.0, "(b) after the vxpi correction")):
+        ax.grid(False); ax.axis("off"); ax.set_aspect("equal")
+        ax.set_xlim(-5.2, 7.0); ax.set_ylim(-2.3, 2.3)
+        ax.plot([-5.2, 7.0], [0, 0], color=INK2, lw=0.8, ls="--")
+        ax.text(-5.1, 0.12, "beam", fontsize=7, color=INK2)
+        for ang, colour, label in ((-delta, BLUE, "bg1 = -δ"), (delta, ORANGE, "bg1 = +δ")):
+            a = np.deg2rad(ang)
+            along = np.array([offset - half, offset + half])  # sample, measured from the axis
+            ax.plot(along * np.cos(a), along * np.sin(a), color=colour, lw=2, label=label)
+            ax.plot([offset * np.cos(a)], [offset * np.sin(a)], marker="x", color=colour,
+                    ms=7, mew=1.8, ls="none")
+        # rotation axis: the same point for both angles (overlapping circles)
+        ax.plot([0], [0], marker="o", ms=10, mfc="none", mec=BLUE, mew=1.6, ls="none")
+        ax.plot([0], [0], marker="o", ms=6, mfc="none", mec=ORANGE, mew=1.6, ls="none")
+        ax.set_title(title, fontsize=8.5, loc="left")
+    ax = axes[0]
+    a = np.deg2rad(delta)
+    ax.annotate("", xy=(d * np.cos(a) + 0.5, d * np.sin(a)), xytext=(d * np.cos(a) + 0.5, -d * np.sin(a)),
                 arrowprops=dict(arrowstyle="<->", color=INK, lw=0.8))
-    ax.text(d + 0.2, 0.9, "Δvzpi ≈ 2·d·δ", fontsize=8)
-    ax.annotate("", xy=(d, -1.4), xytext=(0, -1.4), arrowprops=dict(arrowstyle="<->", color=INK, lw=0.8))
-    ax.text(d / 2, -1.85, "d = vxpi offset", ha="center", fontsize=8)
-    ax.legend(loc="upper left", fontsize=7.5)
+    ax.text(d * np.cos(a) + 0.7, -0.15, "Δvzpi ≈ 2·d·δ", fontsize=8)
+    ax.annotate("", xy=(d, -1.45), xytext=(0, -1.45), arrowprops=dict(arrowstyle="<->", color=INK, lw=0.8))
+    ax.text(d / 2, -1.95, "d = vxpi offset", ha="center", fontsize=8)
+    ax.annotate("rotation axis", xy=(-0.15, -0.15), xytext=(-1.4, -1.3), ha="center", fontsize=7.5,
+                arrowprops=dict(arrowstyle="-", color=INK2, lw=0.6))
+    ax.text(d * np.cos(a) - 0.1, d * np.sin(a) + 0.35, "sample centre", ha="center", fontsize=7.5)
+    ax.legend(loc="upper left", fontsize=7.5, bbox_to_anchor=(0, 0.93))
+    ax = axes[1]
+    ax.text(0, 1.05, "centre on the rotation axis", ha="center", fontsize=7.5)
+    ax.text(0, -0.8, "Δvzpi = 0", ha="center", fontsize=8)
+    ax.annotate("", xy=(0, -1.45), xytext=(-d, -1.45), arrowprops=dict(arrowstyle="->", color=INK, lw=0.8))
+    ax.text(-d / 2, -1.95, "vxpi moved by d", ha="center", fontsize=8)
+    fig.tight_layout()
     save(fig, "vxpi_principle")
 
 

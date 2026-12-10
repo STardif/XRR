@@ -19,12 +19,17 @@ def monochromator_check():
         sleep(1)
 
 
-def transmission_direct_beam():
+def transmission_direct_beam(count_time=1):
+    """
+    Direct beam through the aligned sample: vg4 XRR_VG4_FINE_MM, godb(), bg1 at 0, step scan
+    of psi over +/-0.02 (50 intervals) with detc. count_time: per point (s), as the XRR scan
+    (measure passes its own) so that both are counted the same way.
+    """
     plotselect(detc)
     umv(vg4, XRR_VG4_FINE_MM)
     godb()
     umv(bg1,0)
-    dscan(psi,-.02,.02,50,1)
+    dscan(psi,-.02,.02,50,count_time)
 
 
 def beam_size_from_vzpi_scan():

@@ -85,8 +85,8 @@ import traceback as _traceback
 
 
 # XRR_DEFAULT_LENGTH_MM (4 mm, sample length when the sheet gives none): see sample_measurement.py
-XRR_DEFAULT_ALIGN = "default_align"
-XRR_DEFAULT_MEASURE = "default_measure"
+XRR_DEFAULT_ALIGN = "default_align"       # recipes.py
+XRR_DEFAULT_MEASURE = "default_measure"   # recipes.py
 XRR_NO_RECIPE = "none"
 XRR_SHEET_COLUMNS = ("slot", "name", "thickness_mm", "length_mm", "align", "measure")
 XRR_REQUIRED_COLUMNS = ("slot", "name", "thickness_mm")
@@ -582,26 +582,6 @@ def _print_plan(samples, sources, loaders, direction):
             print(f"  {s.slot:>4}  {s.name:<30} {s.thickness_mm:>6.3f} {s.length_mm:>6.2f} "
                   f"{_estimated_vzpi(s, samples, loaders, direction):>9.3f} "
                   f"{sample_vxpi(s, loaders):>9.3f}  {s.align} / {s.measure}")
-
-
-# ---------------------------------------------------------------------------
-# Default recipes
-# ---------------------------------------------------------------------------
-
-def default_align(sample):
-    """
-    Default alignment: align() without the direct beam scan (done in default_measure), with
-    vxpi aligned until it converges. After the first sample of a loader, bg1 starts from the
-    previous sample (small offsets within a stack), so the coarse bg1 scan is narrower.
-    """
-    if sample.first_in_loader:
-        return align(coarse_extent=1, coarse_npts=200, vxpi_converge=True, direct_beam=False)
-    return align(coarse_extent=.5, coarse_npts=100, vxpi_converge=True, direct_beam=False)
-
-
-def default_measure(sample):
-    """Default measurement: direct beam scan, then measure() with the sample length from the sheet."""
-    measure(sample_length=sample.length_mm, direct_beam=True)
 
 
 # ---------------------------------------------------------------------------

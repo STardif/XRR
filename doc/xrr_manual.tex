@@ -76,10 +76,11 @@ File & Content \\
 \midrule
 \texttt{xrr/common.py} & live plot \texttt{xrr\_plot}, \texttt{XrrSampleFailed}, saving and recalling sample positions, attenuator helpers (\texttt{godb}, \texttt{try\_to\_move\_filters}) \\
 \texttt{xrr/optics\_alignment.py} & mirror (\texttt{tunemir}), monochromator check, direct beam scan, beam size \\
-\texttt{xrr/sample\_alignment.py} & elementary alignment scans and full sequences (\texttt{align}, \texttt{fast\_align}, \texttt{alignAM}) \\
-\texttt{xrr/sample\_measurement.py} & XRR scans with on-line processing (\texttt{measure}, \texttt{measureAM}) \\
+\texttt{xrr/sample\_alignment.py} & elementary alignment scans and the sequence \texttt{align} \\
+\texttt{xrr/sample\_measurement.py} & XRR scans with on-line processing (\texttt{measure}), dark current and direct beam calibration \\
+\texttt{xrr/recipes.py} & recipes: \texttt{default\_align}, \texttt{default\_measure}, \texttt{fast\_align}, \texttt{alignAM}, \texttt{measureAM}; templates \texttt{custom\_align}, \texttt{custom\_measure} (section~\ref{sec:recipes}) \\
 \texttt{xrr/macros.py} & older series macros (section~\ref{sec:other}) \\
-\texttt{xrr/runner.py} & the sample-sheet runner \texttt{run\_sheet}, default recipes, loader geometry \\
+\texttt{xrr/runner.py} & the sample-sheet runner \texttt{run\_sheet}, loader geometry \\
 \texttt{xrr/fitting.py} & checked fits of the alignment scans (\texttt{fit\_peak}, \texttt{fit\_edge}) \\
 \texttt{xrr/column\_check.py} & \texttt{check\_column\_height} \\
 \texttt{xrr/loader\_survey.py} & \texttt{survey\_loaders} \\
@@ -456,7 +457,11 @@ direct beam, with the sum of the thicknesses of its sheet. With bg1 at 0, at the
 the shortest sample of the column, vzpi is scanned over $\pm$\texttt{margin} around each end
 of the column: the beam is blocked inside the column and free outside. Each end is where the
 intensity crosses half way between the two levels; an end is refused when the contrast is
-below 0.5 or when the free beam is not on the outside.
+below 0.5 or when the free beam is not on the outside. The bottom of the column (74.9) lies
+near the end of the vzpi travel (\texttt{vzpi.limits}, 75.2 after \texttt{refcage}): a scan
+window that would pass a limit is shifted inside it, 0.02~mm away
+(\texttt{XRR\_COLUMN\_LIMIT\_GAP\_MM}), with the same width, e.g.\ 74.18 to 75.18 for the
+bottom instead of 74.4 to 75.4.
 
 \begin{lstlisting}
 check_column_height(stacks)                    # every mounted loader
@@ -592,12 +597,12 @@ attenuation.
 
 \begin{lstlisting}
 align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
-      vzpi_extent=.3, vzpi_npts=100, vzpi_ct=.1, vxpi_bg1=.3,
+      vzpi_extent=.3, vzpi_npts=100, vzpi_ct=.1, vxpi_bg1_low=-.3, vxpi_bg1_high=.3,
       vxpi_repeats=1, vxpi_converge=False, direct_beam=True, fast=True, open_beamline=True)
 \end{lstlisting}
 
 \begin{enumerate}
-\item \textbf{Coarse bg1} (\texttt{align\_bg1\_coarse2}): vg4 at 0.6, bg1 =
+\item \textbf{Coarse bg1} (\texttt{align\_bg1\_coarse}): vg4 at 0.6, bg1 =
       \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} with
       \texttt{coarse\_npts} points (0.2~s); bg1 goes to the centre of the peak, whose user
       position is then set to \texttt{coarse\_bg1}.
@@ -625,7 +630,7 @@ dashed line: centre of mass).}
 \label{fig:alignscans}
 \end{figure}
 
-Variants:
+Variants (\texttt{xrr/recipes.py}):
 \begin{description}
 \item[fast\_align()] coarse scan $\pm$0.5 with 100 points, no direct beam scan.
 \item[alignAM()] coarse scan $\pm$0.6 with 150 points (the bg1 zero moved by up to 0.6$^\circ$
@@ -644,13 +649,20 @@ The sample must be centred on the rotation axis of bg1. If the illuminated centr
 distance $d$ from the axis, tilting the sample by $\pm\delta$ moves its surface up and down
 by $d \sin\delta$ (figure~\ref{fig:vxpiprinciple}). \texttt{align\_vxpi} measures the height
 (vzpi scan, $\pm$0.075~mm, 150 points) at bg1 = $-\delta$ and $+\delta$
-(\texttt{vxpi\_bg1}, 0.3$^\circ$) and corrects vxpi by
-$d = \Delta\mathrm{vzpi} / (2\delta)$ ($\delta$ in radians).
+(\texttt{vxpi\_bg1\_low} = $-0.3^\circ$, \texttt{vxpi\_bg1\_high} = $+0.3^\circ$) and
+corrects vxpi by $d = \Delta\mathrm{vzpi} / (2\delta)$ ($\delta$ in radians). In general
+$d = \Delta\mathrm{vzpi} / (\mathrm{high} - \mathrm{low})$: the two angles may be on the
+same side of 0 (e.g.\ 0.2 and 0.6), but must differ, and the closer they are the noisier the
+correction.
 
 \begin{figure}[h]
 \centering
-\includegraphics[width=0.55\textwidth]{figures/vxpi_principle}
-\caption{Principle of the vxpi alignment (angles exaggerated).}
+\includegraphics[width=\textwidth]{figures/vxpi_principle}
+\caption{Principle of the vxpi alignment (angles exaggerated). (a) The bg1 rotation axis
+(circles) is the same for both angles; the sample centre (crosses), a distance $d$ away along
+the sample, goes down at $-\delta$ and up at $+\delta$, so the two vzpi alignments differ by
+about $2d\delta$. (b) After vxpi is moved by $d$, the centre is on the axis and its height no
+longer changes with bg1.}
 \label{fig:vxpiprinciple}
 \end{figure}
 
@@ -758,7 +770,8 @@ measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
 \end{enumerate}
 
 The XRR technique metadata are attached to the scans and to the dataset (ICAT). If
-\texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam()} runs first. The
+\texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam(count\_time)} runs first,
+with the count time of the measurement. The
 parameters of table~\ref{tab:processing} are set at each call, so they are not inherited
 from a previous measurement. The processor (\texttt{ewoksbm32}) divides \texttt{detc} by
 mon4 $-$ \texttt{dark\_current} $\times$ \texttt{itime}, then by
@@ -822,8 +835,8 @@ Variants:
      (used by \texttt{measure}) and \texttt{xrr\_processor.dark\_current}, unless it is above
      \texttt{XRR\_DARK\_MAX\_CPS} (10000: beam still on mon4). The scans that follow stay in
      the \texttt{dark\_current} sample until the next \texttt{newsample}.
-\item[measure\_direct\_beam\_amp(scan=None, dark\_current=None, update=True)] runs
-     \texttt{transmission\_direct\_beam()} (or takes the scan given), computes
+\item[measure\_direct\_beam\_amp(scan=None, dark\_current=None, update=True, count\_time=1)] runs
+     \texttt{transmission\_direct\_beam(count\_time)} (or takes the scan given), computes
      detc/(mon4 $-$ dark $\times$ count time) and fits it over psi with a flat top with error
      function sides (\texttt{fit\_flat\_top\_xy}): the beam seen through the 0.05 slit is flat
      topped, and a Gaussian overestimates its top by 20\% on the ihma802 direct beam scan. The
@@ -833,9 +846,11 @@ Variants:
      five times what passes the aligned sample (64~k).
 \end{description}
 
-\texttt{transmission\_direct\_beam()}: vg4 at 0.05, attenuators via \texttt{godb()}
+\texttt{transmission\_direct\_beam(count\_time=1)}: vg4 at 0.05, attenuators via \texttt{godb()}
 (\texttt{XRR\_FIL\_DIRECT\_BEAM} = 15 before psi moves, then automatic), bg1 at
-0, step scan of psi over $\pm$0.02 (50 points, 1~s) with \texttt{detc}.
+0, step scan of psi over $\pm$0.02 (50 points, \texttt{count\_time} per point) with
+\texttt{detc}. \texttt{measure} passes its own count time (\texttt{direct\_beam=True} or \texttt{direct\_beam\_amp="fit"}), so
+the direct beam is counted like the XRR scan; \texttt{align} uses 1~s.
 
 %======================================================================
 \section{Writing your own alignment and measurement functions}
@@ -843,7 +858,44 @@ Variants:
 
 The \texttt{align} and \texttt{measure} columns name functions (``recipes''). They are looked
 up by name in the session, so they can be written in any macro file loaded in the session
-(for example a user file loaded after \texttt{xrr\_macros.py}).
+(for example a user file loaded after \texttt{xrr\_macros.py}). The recipes of the
+repository are in \texttt{xrr/recipes.py}: the defaults of the sheets, the shortcuts
+(\texttt{fast\_align}, \texttt{alignAM}, \texttt{measureAM}) and two commented templates,
+\texttt{custom\_align(sample)} and \texttt{custom\_measure(sample)}, with every parameter of
+every step written out with the values of the defaults. To make a recipe, copy a template
+into your own file, uncomment it, rename it, change the values you need, load the file and
+put the new name in the sheet:
+
+\begin{lstlisting}
+user_script_load("/path/xrr_macros.py", export_global=True)
+user_script_load("/path/my_recipes.py", export_global=True)   # align_SiSi, measure_SiSi
+\end{lstlisting}
+
+\texttt{custom\_align} runs the steps of \texttt{align} one by one, so it also exposes what
+\texttt{align} does not (attenuators, counting times, the vxpi scan, the fine bg1 scan, the
+vxpi tolerance):
+
+\begin{lstlisting}
+def custom_align(sample):
+    fast = True
+    open_bl()
+    align_bg1_coarse(bg1_position=.1,
+                     extent=1 if sample.first_in_loader else .5,
+                     npts=200 if sample.first_in_loader else 100,
+                     ct=.2, fast=fast, manual_attenuators=7)
+    align_vzpi_fine(bg1_position=.3, extent=.3, npts=100, ct=.1,
+                    fast=fast, manual_attenuators=4)
+    align_bg1_fine(bg1_position=.3, extent=.05, npts=50, ct=.2)
+    vxpi_tries, vxpi_offset = align_vxpi_converge(
+        tolerance=.25, max_tries=3,
+        bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent=.075, npts=150,
+        fast=fast, manual_attenuators_low=4, manual_attenuators_high=4)
+    align_bg1_fine(bg1_position=.3, extent=.05, npts=50, ct=.2)
+    return {"vxpi_tries": vxpi_tries, "vxpi_last_offset": round(vxpi_offset, 4)}
+\end{lstlisting}
+
+\texttt{custom\_measure} calls \texttt{measure} with all its arguments, the sample length
+from the sheet and the direct beam scan, as \texttt{default\_measure}.
 
 \begin{itemize}
 \item A function with \textbf{one} required argument receives the sample (an
@@ -897,7 +949,7 @@ def measureChecked(sample):
         raise XrrSampleFailed("measurement looks wrong")
 \end{lstlisting}
 
-The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse2},
+The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse},
 \texttt{align\_vzpi\_fine}, \texttt{align\_bg1\_fine}, \texttt{align\_vxpi},
 \texttt{align\_vxpi\_converge}, \texttt{align\_vypi}, \texttt{transmission\_direct\_beam},
 \texttt{measure} and \texttt{xrr\_scan\_ewoks}; after a scan of your own,
@@ -973,6 +1025,7 @@ Name & Value & Meaning \\
 \texttt{XRR\_VG4\_COARSE\_MM} & 0.6 & vg4 for the coarse bg1 scan \\
 \texttt{XRR\_FIL\_DIRECT\_BEAM} & 15 & attenuators before going to the direct beam \\
 \texttt{XRR\_COLUMN\_TOLERANCE\_MM} & 0.1 & column height difference flagged \\
+\texttt{XRR\_COLUMN\_LIMIT\_GAP\_MM} & 0.02 & closest approach of a column scan to a vzpi limit \\
 \texttt{XRR\_DEFAULT\_LENGTH\_MM} & 4 & sample length when the sheet gives none \\
 \texttt{XRR\_MON4\_DARK\_CPS} & 2000 & mon4 dark counts/s (\texttt{dark\_current}) \\
 \texttt{XRR\_DIRECT\_BEAM\_AMP} & 64351 & \texttt{direct\_beam\_amp} of \texttt{measure} \\

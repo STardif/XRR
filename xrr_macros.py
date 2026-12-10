@@ -16,6 +16,7 @@ _PARTS = (
     "optics_alignment",
     "sample_alignment",
     "sample_measurement",
+    "recipes",
     "macros",
     "runner",
     "column_check",
