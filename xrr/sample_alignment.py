@@ -25,11 +25,11 @@ def align_bg1_coarse2(bg1_position = .1, extent = .6, npts = 200, fast = True,  
     return position
 
 
-def align_bg1_fine2(bg1_position = .3):
+def align_bg1_fine(bg1_position = .3):
     """
     fine tune of bg1 at .1 with 0.002 deg resolution (500 pts/deg)
     """
-    print(f"Entering: align_bg1_fine2")
+    print(f"Entering: align_bg1_fine")
     xrr_plot.yscale = "linear"
     umv(vg4, .05, bg1, bg1_position, psi, 2*bg1_position)
     plotselect(detc)
@@ -37,15 +37,19 @@ def align_bg1_fine2(bg1_position = .3):
     position = cen(detc)
     umv(bg1, position)
     bg1.position = bg1_position
-    print(f"Exiting: align_bg1_fine2")
+    print(f"Exiting: align_bg1_fine")
     return position
 
 
-def align_vzpi_fine2(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast = True, manual_attenuators = 4):
+def align_vzpi_fine(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast = True, manual_attenuators = 4,
+                     return_fit = False):
     """
     tune vzpi with 0.002 resolution at bg1 = .1, psi = .2
+    The peak is fitted with fit_peak (Gaussian, checked; half-height midpoint if the fit is
+    rejected); XrrSampleFailed if no usable peak, and vzpi is then not moved.
+    return_fit: return the fit_peak dict instead of the position.
     """
-    print(f"Entering: align_vzpi_fine2")
+    print(f"Entering: align_vzpi_fine")
     xrr_plot.yscale = "linear"
     umv(vg4, 0.05)
     umv(bg1, bg1_position, psi, 2*bg1_position)
@@ -60,34 +64,36 @@ def align_vzpi_fine2(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast 
     plotselect(current_det)
     current_scan(vzpi, -extent, extent, npts, ct)
     filters.auto()
-    try: 
-        height, position, FWHM, beamFWHM = fitslit_nobg(y=current_det)
-    except Exception as e:
-        print(e)
-        position = cen(current_det)
+    fit = fit_peak(vzpi, current_det, label="vzpi fit")
+    position = fit["position"]
     umv(vzpi, position)
-    print(f"Exiting: align_vzpi_fine2")
-    return position
+    print(f"Exiting: align_vzpi_fine")
+    return fit if return_fit else position
 
 
-def align_vxpi2(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, npts = 150, fast = True, 
+def align_vxpi(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, npts = 150, fast = True, 
                 manual_attenuators_low = 4, manual_attenuators_high = 4):
     """
     tune vxpi (position along the beam) to get the center of rotation at the enter of the sample
     """
-    print(f"Entering: align_vxpi2")
+    print(f"Entering: align_vxpi")
     xrr_plot.yscale = "linear"
     umv(vg4, 0.05)
     # low angle
-    vzpi_low = align_vzpi_fine2(bg1_position = bg1_low, extent = extent, npts = npts, ct = ct_low, fast = fast, manual_attenuators = manual_attenuators_low)
+    fit_low = align_vzpi_fine(bg1_position = bg1_low, extent = extent, npts = npts, ct = ct_low, fast = fast, manual_attenuators = manual_attenuators_low, return_fit = True)
     # high angle
-    vzpi_high = align_vzpi_fine2(bg1_position = bg1_high, extent = extent, npts = npts, ct = ct_high, fast = fast, manual_attenuators = manual_attenuators_high)
+    fit_high = align_vzpi_fine(bg1_position = bg1_high, extent = extent, npts = npts, ct = ct_high, fast = fast, manual_attenuators = manual_attenuators_high, return_fit = True)
     # vxpi offset
-    delta_vzpi = vzpi_high-vzpi_low
+    delta_vzpi = fit_high["position"]-fit_low["position"]
     vxpi_offset = (delta_vzpi)/np.deg2rad(bg1_high-bg1_low)
-    print(CYAN(f"delta vzpi = {delta_vzpi:.4f} ; vxpi_offset = {vxpi_offset:.3f}"))
+    errors = (fit_low["position_error"], fit_high["position_error"])
+    error_text = ""
+    if None not in errors:
+        vxpi_error = np.hypot(*errors)/np.deg2rad(bg1_high-bg1_low)
+        error_text = f" +/- {vxpi_error:.3f} (fit only)"
+    print(CYAN(f"delta vzpi = {delta_vzpi:.4f} ; vxpi_offset = {vxpi_offset:.3f}{error_text}"))
     umvr(vxpi,vxpi_offset)
-    print(f"Exiting: align_vxpi2")
+    print(f"Exiting: align_vxpi")
     return delta_vzpi, vxpi_offset
 
 
@@ -95,16 +101,16 @@ XRR_VXPI_TOLERANCE_MM = 0.25  # |vxpi_offset| (mm) below which vxpi is aligned; 
 XRR_VXPI_MAX_TRIES = 3
 
 
-def align_vxpi_converge(tolerance=None, max_tries=None, **align_vxpi2_args):
+def align_vxpi_converge(tolerance=None, max_tries=None, **align_vxpi_args):
     """
-    Repeat align_vxpi2 until the vxpi correction it applies is below `tolerance` (mm),
+    Repeat align_vxpi until the vxpi correction it applies is below `tolerance` (mm),
     at most `max_tries` times (the vxpi alignment is the step that fails most often).
     Returns (number of tries, last vxpi offset). Raises XrrSampleFailed if it does not converge.
     """
     tolerance = XRR_VXPI_TOLERANCE_MM if tolerance is None else tolerance
     max_tries = XRR_VXPI_MAX_TRIES if max_tries is None else max_tries
     for tries in range(1, max_tries + 1):
-        delta_vzpi, vxpi_offset = align_vxpi2(**align_vxpi2_args)
+        delta_vzpi, vxpi_offset = align_vxpi(**align_vxpi_args)
         if abs(vxpi_offset) < tolerance:
             print(GREEN(f"vxpi converged after {tries} tries (last offset {vxpi_offset:.3f} mm)"))
             return tries, vxpi_offset
@@ -113,44 +119,34 @@ def align_vxpi_converge(tolerance=None, max_tries=None, **align_vxpi2_args):
 
 
 def align_vypi(fast = True, manual_attenuators=14):
+    """
+    Centre vypi on the loader: direct beam scans over both sides (-13..-7 and +7..+13 mm
+    relative), edges fitted with fit_edge (falling then rising intensity). If an edge is not
+    found or the width differs from 20 mm by more than 2 mm, vypi stays where it was.
+    """
     umv(bg1,0)
     godb()
     if fast == True:
         try_to_move_filters(manual_attenuators)
-        plotselect(det)
-        fdscan(vypi, -13, -7, 120,.1)
-        try: 
-            height, vypi1, FWHM = fitstepdown(y=det)
-        except Exception as e:
-            # if the fit has failed
-            print(e)
-            vypi1 = cen(det)
-        fdscan(vypi, 7, 13, 120,.1)
-        try: 
-            height, vypi2, FWHM = fitstepup(y=det)
-        except Exception as e:
-            # if the fit has failed
-            print(e)
-            vypi2 = cen(det)
-        filters.auto()
-
+        counter, scan = det, fdscan
     else :
-        plotselect(detc)
-        dscan(vypi, -13, -7, 120, .1)
-        try: 
-            height, vypi1, FWHM, beamFWHM = fitstepdown(y=detc)
-        except Exception as e:
-            # if the fit has failed
-            print(e)
-            vypi1 = cen(detc)
-        dscan(vypi, 7, 13, 120, .1)
-        try: 
-            height, vypi2, FWHM, beamFWHM = fitstepup(y=detc)
-        except Exception as e:
-            # if the fit has failed
-            print(e)
-            vypi2 = cen(detc)
-            
+        counter, scan = detc, dscan
+    plotselect(counter)
+    vypi1 = vypi2 = None
+    try:
+        scan(vypi, -13, -7, 120, .1)
+        vypi1 = fit_edge(vypi, counter, "down", label="vypi edge")["position"]
+        scan(vypi, 7, 13, 120, .1)
+        vypi2 = fit_edge(vypi, counter, "up", label="vypi edge")["position"]
+    except XrrSampleFailed as e:
+        print(RED(f"vypi edge not found: {e}"))
+    finally:
+        if fast:
+            filters.auto()
+    if vypi1 is None or vypi2 is None:
+        elog_print("ERROR vypi edge not found, using estimated vypi position")
+        return vypi.position, None
+
     center = (vypi2+vypi1)/2
     width = (vypi2-vypi1)
     if abs(width-20) > 2 :
@@ -183,14 +179,14 @@ def align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
     if open_beamline:
         open_bl()
     align_bg1_coarse2(bg1_position=coarse_bg1, extent=coarse_extent, npts=coarse_npts, fast=fast)
-    align_vzpi_fine2(bg1_position=bg1_position, extent=vzpi_extent, npts=vzpi_npts, ct=vzpi_ct, fast=fast)
-    align_bg1_fine2(bg1_position=bg1_position)
+    align_vzpi_fine(bg1_position=bg1_position, extent=vzpi_extent, npts=vzpi_npts, ct=vzpi_ct, fast=fast)
+    align_bg1_fine(bg1_position=bg1_position)
     if vxpi_converge:
         vxpi_tries, vxpi_offset = align_vxpi_converge(bg1_low=-vxpi_bg1, bg1_high=vxpi_bg1, fast=fast)
     else:
         for vxpi_tries in range(1, vxpi_repeats + 1):
-            delta_vzpi, vxpi_offset = align_vxpi2(bg1_low=-vxpi_bg1, bg1_high=vxpi_bg1, fast=fast)
-    align_bg1_fine2(bg1_position=bg1_position)
+            delta_vzpi, vxpi_offset = align_vxpi(bg1_low=-vxpi_bg1, bg1_high=vxpi_bg1, fast=fast)
+    align_bg1_fine(bg1_position=bg1_position)
     if direct_beam:
         transmission_direct_beam()
     return {"vxpi_tries": vxpi_tries, "vxpi_last_offset": round(vxpi_offset, 4)}

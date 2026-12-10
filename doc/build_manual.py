@@ -270,7 +270,9 @@ def convert(tex):
         if re.fullmatch(r"@@BLOCK\d+@@", p):
             out.append(p)
         else:
-            out.append("<p>" + c.inline(p) + "</p>")
+            para = c.inline(p)
+            if para.strip():  # a paragraph holding only a \label would break "keep with next"
+                out.append("<p>" + para + "</p>")
     text = "\n".join(out)
     for _ in range(5):  # nested blocks
         for k, v in blocks.items():

@@ -12,6 +12,7 @@ import os as _os
 _HERE = _os.path.dirname(_os.path.abspath(__file__))
 _PARTS = (
     "common",
+    "fitting",
     "optics_alignment",
     "sample_alignment",
     "sample_measurement",

@@ -36,36 +36,7 @@ import numpy as _np
 XRR_COLUMN_TOLERANCE_MM = 0.1   # |measured - expected height| above which a column is flagged
 
 
-def _last_scan():
-    """Last scan of the session (fdscan does not return its scan)."""
-    from bliss import current_session
-    return current_session.scans[-1]
-
-
-def _scan_values(scan, item):
-    """
-    Values of an axis or counter in a finished scan. Several channel names are tried, then
-    any channel whose name ends with the item's name (a continuous scan may name the motor
-    channel after its encoder or its master).
-    """
-    data = scan.get_data()
-    keys = [item]
-    name = getattr(item, "name", None)
-    for attr in ("fullname", "name"):
-        value = getattr(item, attr, None)
-        if value:
-            keys += [value, f"axis:{value}"]
-    for key in keys:
-        try:
-            return _np.asarray(data[key], dtype=float)
-        except Exception:
-            pass
-    if name:
-        matches = [k for k in data.keys() if str(k).split(":")[-1] == name]
-        if len(matches) == 1:
-            return _np.asarray(data[matches[0]], dtype=float)
-    raise KeyError(f"no single channel for {name or item} in the scan "
-                   f"(channels: {list(data.keys())})")
+# _last_scan and _scan_values: see fitting.py
 
 
 def _find_column_end(z, y, outside_sign, min_contrast=0.5):

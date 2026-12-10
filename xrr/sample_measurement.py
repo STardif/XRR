@@ -1,7 +1,7 @@
 """Sample measurement: specular + background XRR scans and online processing."""
 
 
-def xrr_scan_ewoks2(psi_start, psi_stop, npts, count_time, 
+def xrr_scan_ewoks(psi_start, psi_stop, npts, count_time, 
                     bg_psi_start, bg_psi_stop, bg_npts, bg_offset, bg_count_time, *counter_args):
     xrr_plot.yscale = "log"
 
@@ -58,7 +58,7 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     xrr_processor.zrange = zrange
     xrr_processor.qmax = qmax
     xrr_processor.peak_distance = peak_distance
-    xrr_scan_ewoks2(psi_start=psi_start, psi_stop=psi_stop, npts=npts, count_time=count_time,
+    xrr_scan_ewoks(psi_start=psi_start, psi_stop=psi_stop, npts=npts, count_time=count_time,
                     bg_psi_start=bg_psi_start, bg_psi_stop=bg_psi_stop, bg_npts=bg_npts,
                     bg_offset=bg_offset, bg_count_time=bg_count_time)
 

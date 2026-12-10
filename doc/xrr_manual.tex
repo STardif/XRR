@@ -80,6 +80,7 @@ File & Content \\
 \texttt{xrr/sample\_measurement.py} & XRR scans with on-line processing (\texttt{measure}, \texttt{measureAM}) \\
 \texttt{xrr/macros.py} & older series macros (section~\ref{sec:other}) \\
 \texttt{xrr/runner.py} & the sample-sheet runner \texttt{run\_sheet}, default recipes, loader geometry \\
+\texttt{xrr/fitting.py} & checked fits of the alignment scans (\texttt{fit\_peak}, \texttt{fit\_edge}) \\
 \texttt{xrr/column\_check.py} & \texttt{check\_column\_height} \\
 \texttt{xrr/loader\_survey.py} & \texttt{survey\_loaders} \\
 \texttt{loaders/loaders\_gmt.yaml} & default loader file (section~\ref{sec:loaders}) \\
@@ -600,14 +601,14 @@ align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
       \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} with
       \texttt{coarse\_npts} points (0.2~s); bg1 goes to the centre of the peak, whose user
       position is then set to \texttt{coarse\_bg1}.
-\item \textbf{Height} (\texttt{align\_vzpi\_fine2}): vg4 at 0.05, bg1 =
+\item \textbf{Height} (\texttt{align\_vzpi\_fine}): vg4 at 0.05, bg1 =
       \texttt{bg1\_position}, psi = 2 bg1, vzpi scanned over $\pm$\texttt{vzpi\_extent};
-      the profile is fitted (\texttt{fitslit\_nobg}, or \texttt{cen} if the fit fails) and
-      vzpi goes to its centre.
-\item \textbf{Fine bg1} (\texttt{align\_bg1\_fine2}): vg4 0.05, step scan of bg1 over
+      the peak is fitted with \texttt{fit\_peak} (section~\ref{sec:fits}) and vzpi goes to
+      its centre. If no usable peak is found, vzpi does not move and the sample fails.
+\item \textbf{Fine bg1} (\texttt{align\_bg1\_fine}): vg4 0.05, step scan of bg1 over
       $\pm$0.05 (50 points, 0.2~s, \texttt{detc}); bg1 user is set to \texttt{bg1\_position}
       at the peak.
-\item \textbf{Position along the beam} (\texttt{align\_vxpi2}, section~\ref{sec:vxpi}),
+\item \textbf{Position along the beam} (\texttt{align\_vxpi}, section~\ref{sec:vxpi}),
       \texttt{vxpi\_repeats} times, or until it converges if \texttt{vxpi\_converge}.
 \item \textbf{Fine bg1} again.
 \item \textbf{Direct beam} (\texttt{transmission\_direct\_beam}) if \texttt{direct\_beam}.
@@ -641,7 +642,7 @@ Variants:
 
 The sample must be centred on the rotation axis of bg1. If the illuminated centre is at a
 distance $d$ from the axis, tilting the sample by $\pm\delta$ moves its surface up and down
-by $d \sin\delta$ (figure~\ref{fig:vxpiprinciple}). \texttt{align\_vxpi2} measures the height
+by $d \sin\delta$ (figure~\ref{fig:vxpiprinciple}). \texttt{align\_vxpi} measures the height
 (vzpi scan, $\pm$0.075~mm, 150 points) at bg1 = $-\delta$ and $+\delta$
 (\texttt{vxpi\_bg1}, 0.3$^\circ$) and corrects vxpi by
 $d = \Delta\mathrm{vzpi} / (2\delta)$ ($\delta$ in radians).
@@ -684,8 +685,48 @@ was below 0.25~mm for 20 of the 21 samples.
 
 \texttt{align\_vypi(fast=True, manual\_attenuators=14)} finds the two edges of a sample in
 the direct beam (vypi scans from $-13$ to $-7$ and from 7 to 13~mm relative to the current
-position) by fitting step functions.
-It is not part of the default sequence.
+position) with \texttt{fit\_edge} (falling, then rising intensity). If an edge is not
+found, or if the width differs from 20~mm by more than 2~mm, vypi stays where it was.
+It returns the centre and the width (\texttt{None} if an edge was not found) and is not
+part of the default sequence.
+
+\subsection{Fits}
+\label{sec:fits}
+
+\texttt{fit\_peak(axis, counter, scan=None, plot=True)} and
+\texttt{fit\_edge(axis, counter, direction, scan=None, plot=True)} (\texttt{xrr/fitting.py})
+read the last scan of the session, or the one given, and fit it with weights from counting
+statistics: a Gaussian on a constant for a peak, an error-function step on a constant for an
+edge (\texttt{direction} \texttt{"up"} if the intensity rises with the axis, \texttt{"down"}
+if it falls). They return a dictionary: \texttt{position}, \texttt{position\_error},
+\texttt{fwhm}, \texttt{height}, \texttt{background}, \texttt{method}, \texttt{message}.
+
+Before anything moves, the result is checked:
+
+\begin{itemize}
+\item a peak must stand out of the noise (height at least \texttt{XRR\_FIT\_MIN\_SNR} = 5
+      times the noise of the background) and its maximum must not sit on the first or last
+      two points (cut peak); an edge needs the same contrast between its two sides;
+\item the fitted position must lie inside the scan, the width between one step and the
+      scanned range (a peak) or below the range (an edge), the height must have the right
+      sign and the position must be determined (error below the width).
+\end{itemize}
+
+If the fit fails these checks, a model-free estimate is used (midpoint of the points above
+half height, as \texttt{cen} does, or the half-level crossing of an edge; method
+\texttt{"half-max"}, printed in orange with the reason). If no estimate can be made,
+\texttt{XrrSampleFailed} is raised: in \texttt{run\_sheet} the sample is marked failed and
+the run goes on. Drawing the fit in Flint never changes the result: a plotting error is only
+printed.
+
+On the vzpi scans of the two archived runs, the Gaussian gave the most consistent vxpi
+corrections (the second offset of a sample against the first one minus the move: rms
+0.067~mm in 2025, against 0.108~mm for the half-height midpoint). Of 266 scans, 251 were
+fitted, one used the half-height estimate and 14 were rejected: the five scans of
+AM\_N2\_Nextral\_300 (no peak, alignment redone that morning), a scan with no peak and
+eight height scans of flat samples at bg1 = 0 (beam cut by the sample: not a peak).
+\texttt{align\_vxpi} prints the vxpi offset with its error from the two fits (statistics
+only: the scatter between alignments is larger).
 
 %======================================================================
 \section{Measurement}
@@ -698,7 +739,7 @@ measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
         zrange=100, qmax=1., peak_distance=60, direct_beam=False, open_beamline=True)
 \end{lstlisting}
 
-\texttt{measure} runs (\texttt{xrr\_scan\_ewoks2}):
+\texttt{measure} runs (\texttt{xrr\_scan\_ewoks}):
 
 \begin{enumerate}
 \item the \textbf{specular scan}: \texttt{a2scan} of psi from \texttt{psi\_start} to
@@ -811,9 +852,10 @@ def measureChecked(sample):
 \end{lstlisting}
 
 The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse2},
-\texttt{align\_vzpi\_fine2}, \texttt{align\_bg1\_fine2}, \texttt{align\_vxpi2},
+\texttt{align\_vzpi\_fine}, \texttt{align\_bg1\_fine}, \texttt{align\_vxpi},
 \texttt{align\_vxpi\_converge}, \texttt{align\_vypi}, \texttt{transmission\_direct\_beam},
-\texttt{measure} and \texttt{xrr\_scan\_ewoks2}.
+\texttt{measure} and \texttt{xrr\_scan\_ewoks}; after a scan of your own,
+\texttt{fit\_peak} and \texttt{fit\_edge} give a checked position (section~\ref{sec:fits}).
 
 %======================================================================
 \section{Other macros}
@@ -875,6 +917,9 @@ Name & Value & Meaning \\
 \midrule
 \texttt{XRR\_VXPI\_TOLERANCE\_MM} & 0.25 & vxpi correction below which vxpi is aligned \\
 \texttt{XRR\_VXPI\_MAX\_TRIES} & 3 & vxpi alignments before giving up \\
+\texttt{XRR\_FIT\_MIN\_POINTS} & 7 & fewer scan points: no fit \\
+\texttt{XRR\_FIT\_PEAK\_EDGE\_POINTS} & 2 & maximum this close to an end: peak cut \\
+\texttt{XRR\_FIT\_MIN\_SNR} & 5 & peak height or edge contrast over the noise \\
 \texttt{XRR\_COLUMN\_TOLERANCE\_MM} & 0.1 & column height difference flagged \\
 \texttt{XRR\_DEFAULT\_LENGTH\_MM} & 4 & sample length when the sheet gives none \\
 \texttt{XRR\_THICKNESS\_RANGE\_MM} & (0.2, 5) & accepted thicknesses \\

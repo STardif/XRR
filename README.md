@@ -15,9 +15,10 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 | File | Role |
 |---|---|
 | `xrr/common.py` | Shared helpers: Flint plot handle, attenuators (`try_to_move_filters`, `godb`), stored sample positions |
+| `xrr/fitting.py` | Checked fits for the alignment scans: `fit_peak` (Gaussian, e.g. vzpi at bg1 ±0.3) and `fit_edge` (error-function step, e.g. vypi); result rejected if outside the scan or implausible, half-height estimate as fallback, `XrrSampleFailed` if nothing usable; scan channel helpers |
 | `xrr/optics_alignment.py` | Optics/beam: mirror (`tunemir`), monochromator check, direct beam, beam size |
 | `xrr/sample_alignment.py` | Sample alignment: `bg1` (θ), `vzpi` (height), `vxpi` (along beam), `vypi` (transverse), full sequences (`align`, `fast_align`, `alignAM`) |
-| `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks2`, `measure`, `measureAM`) |
+| `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks`, `measure`, `measureAM`) |
 | `xrr/runner.py` | Sample-sheet runner (`run_sheet`): checks a spreadsheet of samples, then aligns, saves and measures each one with the recipes it names; default recipes `default_align`, `default_measure` |
 | `xrr/column_check.py` | `check_column_height`: measures each loader's column height with two direct-beam vzpi scans (one at each end) and compares it with the sum of the thicknesses in the sheet; also gives the slot 1 interface vzpi |
 | `xrr/loader_survey.py` | `survey_loaders`: one vypi scan in the direct beam to find every mounted loader; `set_loader_vypi` writes the result to the loader file |
