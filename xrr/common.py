@@ -4,21 +4,40 @@
 from bliss.common.utils import modify_annotations, DARKCYAN, RED, ORANGE, CYAN, BLUE, PURPLE, YELLOW, GREEN
 
 
+# Named xrr_plot, not p: the gmt session setup already uses the global `p`
+# for the attenuator chain preset (see usepm() in gmt_setup.py), and loading
+# these macros with export_global=True would overwrite it.
 f = flint()
-p = f.get_live_plot("curve")
+xrr_plot = f.get_live_plot("curve")
 
 
 def display_position(motor):
     print(YELLOW(f"{motor.name} position is {motor.position:.3f}"))
 
 
+def _dial_position_name(position_name):
+    """
+    mempositions stores dial values only when the name contains "_dial";
+    otherwise it stores user values. goto_xrr_position resets the bg1 user
+    value to 0 after the move, which is only correct if the stored position
+    is a dial position. Append "_dial" when it is missing.
+    """
+    if "_dial" in position_name:
+        return position_name
+    dial_name = f"{position_name}_dial"
+    print(ORANGE(f"position name {position_name} has no '_dial': using {dial_name}"))
+    return dial_name
+
+
 def save_xrr_position(memposition_obj, position_name):
+    position_name = _dial_position_name(position_name)
     umv(bg1, 0)
-    print(GREEN(f"saving [vxpi, vypi, vzpi, bg1=0, the] positions for {position_name}"))
+    print(GREEN(f"saving [vxpi, vypi, vzpi, bg1=0, the] dial positions for {position_name}"))
     memposition_obj.mpos(position_name,"xyz_bg1_the")
 
 
 def goto_xrr_position(memposition_obj, position_name):
+    position_name = _dial_position_name(position_name)
     if position_name in memposition_obj.postodict().keys():
         # repeat gpos in case motors do not reach position on first attempt
         memposition_obj.gpos(position_name)

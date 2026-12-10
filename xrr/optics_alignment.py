@@ -2,7 +2,7 @@
 
 
 def tunemir():
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     plotselect(mon4)
     dscan(ma2,-.01, .01, 50, .2, mon4, detc)
     print(CYAN(f"correcting ma2 by {cen(mon4)-ma2.position:.4f}"))
@@ -32,7 +32,7 @@ def beam_size_from_vzpi_scan():
     get the beam size from the FWHM of the vzpi scan at bg1 = .1, psi = .2
     """
     print(f"Entering: beam_size_from_vzpi_scan")
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     umv(vg4, 0.05)
     for bg1_pos in [.1,.2,.3,.4,.5,.6,.7,.8,.9,1.]:
         newdataset(f"run3_bg1_{bg1_pos:.1f}") 

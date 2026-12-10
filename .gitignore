@@ -5,3 +5,6 @@ __pycache__/
 .venv/
 *.h5
 *.nxs
+
+# Local resume notes and copies of BLISS session files: never commit
+temp/

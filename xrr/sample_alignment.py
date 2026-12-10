@@ -6,7 +6,7 @@ def align_bg1_coarse2(bg1_position = .1, extent = .6, npts = 200, fast = True,  
     coarse tune of bg1 with large slits
     """
     print(f"Entering: align_bg1_coarse2")
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     umv(vg4, .6, bg1, bg1_position, psi, 2*bg1_position)
     
     if fast == True :
@@ -30,7 +30,7 @@ def align_bg1_fine2(bg1_position = .3):
     fine tune of bg1 at .1 with 0.002 deg resolution (500 pts/deg)
     """
     print(f"Entering: align_bg1_fine2")
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     umv(vg4, .05, bg1, bg1_position, psi, 2*bg1_position)
     plotselect(detc)
     dscan(bg1, -.05, .05, 50, .2)
@@ -46,7 +46,7 @@ def align_vzpi_fine2(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast 
     tune vzpi with 0.002 resolution at bg1 = .1, psi = .2
     """
     print(f"Entering: align_vzpi_fine2")
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     umv(vg4, 0.05)
     umv(bg1, bg1_position, psi, 2*bg1_position)
     if fast:
@@ -76,7 +76,7 @@ def align_vxpi2(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, 
     tune vxpi (position along the beam) to get the center of rotation at the enter of the sample
     """
     print(f"Entering: align_vxpi2")
-    p.yscale= "linear"
+    xrr_plot.yscale = "linear"
     umv(vg4, 0.05)
     # low angle
     vzpi_low = align_vzpi_fine2(bg1_position = bg1_low, extent = extent, npts = npts, ct = ct_low, fast = fast, manual_attenuators = manual_attenuators_low)

@@ -3,7 +3,7 @@
 
 def xrr_scan_ewoks2(psi_start, psi_stop, npts, count_time, 
                     bg_psi_start, bg_psi_stop, bg_npts, bg_offset, bg_count_time, *counter_args):
-    p.yscale= "log"
+    xrr_plot.yscale = "log"
 
     from esrf_ontologies import technique
     technique_metadata = technique.get_technique_metadata("XRR")
