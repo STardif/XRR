@@ -19,6 +19,7 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 | `xrr/sample_alignment.py` | Sample alignment: `bg1` (θ), `vzpi` (height), `vxpi` (along beam), `vypi` (transverse), full sequences (`align`, `fast_align`, `alignAM`) |
 | `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks2`, `measure`, `measureAM`) |
 | `xrr/runner.py` | Sample-sheet runner (`run_sheet`): checks a spreadsheet of samples, then aligns, saves and measures each one with the recipes it names; default recipes `default_align`, `default_measure` |
+| `xrr/column_check.py` | `check_column_height`: measures each loader's column height with two direct-beam vzpi scans (one at each end) and compares it with the sum of the thicknesses in the sheet; also gives the slot 1 interface vzpi |
 | `xrr/macros.py` | Complete macros over sample series (optics checks + alignment + measurement) |
 | `archive/ch7886_runs.py` | Dated, experiment-specific run scripts and non-XRR scans from ch7886 — reference only, not loaded |
 | `legacy/ch7886.py` | Original macro file, unchanged |
@@ -41,5 +42,7 @@ run_sheet("/path/samples.xlsx", "/path/loaders.yml", only=["P0825"]) # rerun som
   elementary steps (`align_bg1_coarse2`, `align_vzpi_fine2`, `align_bg1_fine2`, `align_vxpi_converge`, ...).
   `sample.first_in_loader` and `sample.previous` let a recipe use narrower scans within a stack.
   Raise `XrrSampleFailed` (or any exception) to mark the sample failed: the run goes on with the next one.
+- Before a run, `check_column_height(sheet, loader_file)` scans both ends of each loader's column in the
+  direct beam and compares the measured height with the sheet (and slot 1's vzpi with the loader table).
 - Each aligned position is saved as `<name>_dial`. A CSV log (dials, vzpi step, vxpi and bg1 changes,
   status, durations) is written next to the sheet.
