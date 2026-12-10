@@ -202,6 +202,10 @@ def fast_align():
 
 
 def alignAM():
-    """AM samples: bg1 at 0.2, vxpi aligned twice, no direct beam scan."""
-    return align(coarse_extent=.4, coarse_npts=100, bg1_position=.2, vxpi_bg1=.2,
+    """
+    AM samples: bg1 at 0.2, vxpi aligned twice at bg1 +/-0.3, no direct beam scan.
+    Coarse bg1 scan +/-0.6 (same 0.008 step as before): the bg1 zero moved by up to 0.6 deg
+    between neighbours in ihma802. vxpi at +/-0.2 was too noisy there (corrections up to 2 mm).
+    """
+    return align(coarse_extent=.6, coarse_npts=150, bg1_position=.2, vxpi_bg1=.3,
                  vxpi_repeats=2, direct_beam=False)
