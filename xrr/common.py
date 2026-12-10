@@ -11,6 +11,13 @@ f = flint()
 xrr_plot = f.get_live_plot("curve")
 
 
+class XrrSampleFailed(Exception):
+    """
+    Raised when a sample cannot be aligned or measured. In run_sheet the sample is then
+    marked failed in the log and the run goes on with the next one.
+    """
+
+
 def display_position(motor):
     print(YELLOW(f"{motor.name} position is {motor.position:.3f}"))
 

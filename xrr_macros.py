@@ -16,6 +16,7 @@ _PARTS = (
     "sample_alignment",
     "sample_measurement",
     "macros",
+    "runner",
 )
 
 for _name in _PARTS:

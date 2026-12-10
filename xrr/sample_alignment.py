@@ -91,6 +91,27 @@ def align_vxpi2(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, 
     return delta_vzpi, vxpi_offset
 
 
+XRR_VXPI_TOLERANCE_MM = 0.1   # TO SET from past runs: |vxpi_offset| below which vxpi is aligned
+XRR_VXPI_MAX_TRIES = 3
+
+
+def align_vxpi_converge(tolerance=None, max_tries=None, **align_vxpi2_args):
+    """
+    Repeat align_vxpi2 until the vxpi correction it applies is below `tolerance` (mm),
+    at most `max_tries` times (the vxpi alignment is the step that fails most often).
+    Returns (number of tries, last vxpi offset). Raises XrrSampleFailed if it does not converge.
+    """
+    tolerance = XRR_VXPI_TOLERANCE_MM if tolerance is None else tolerance
+    max_tries = XRR_VXPI_MAX_TRIES if max_tries is None else max_tries
+    for tries in range(1, max_tries + 1):
+        delta_vzpi, vxpi_offset = align_vxpi2(**align_vxpi2_args)
+        if abs(vxpi_offset) < tolerance:
+            print(GREEN(f"vxpi converged after {tries} tries (last offset {vxpi_offset:.3f} mm)"))
+            return tries, vxpi_offset
+    raise XrrSampleFailed(f"vxpi did not converge in {max_tries} tries "
+                          f"(last offset {vxpi_offset:.3f} mm, tolerance {tolerance} mm)")
+
+
 def align_vypi(fast = True, manual_attenuators=14):
     umv(bg1,0)
     godb()

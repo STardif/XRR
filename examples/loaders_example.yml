@@ -1,0 +1,24 @@
+# Loader positions for run_sheet (placeholder values: replace with the real ones).
+# mempositions YAML format: readable by BLISS (mempositions.readfromyaml) and samplescope
+# (gmt: x = vypi, y = vzpi, z = vxpi). User values = dial values (offsets are 0).
+#   vypi: transverse position of the loader
+#   vzpi: height of the slot 1 interface (middle of the bonded assembly)
+#   vxpi: starting position along the beam
+_profile:
+  loader:
+  - vypi
+  - vzpi
+  - vxpi
+_mposbase:
+  L01:
+    profile: loader
+    motlist: [vypi, vzpi, vxpi]
+    motpos: [-150.0, 74.06, 8.496]
+    date: 10/12/2026 10:50:00
+  L02:
+    profile: loader
+    motlist: [vypi, vzpi, vxpi]
+    motpos: [-125.0, 74.06, 8.496]
+    date: 10/12/2026 10:50:00
+# sign of the vzpi move from slot n to slot n+1 (as umvr(vzpi, -thickness) in AcquireLoader)
+vzpi_direction: -1
