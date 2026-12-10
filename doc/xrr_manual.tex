@@ -1,0 +1,974 @@
+\documentclass[a4paper,10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,frame=single,
+        rulecolor=\color{black!25},backgroundcolor=\color{black!3},breaklines=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+
+\title{XRR macros for BM32 (GMT)\\[0.3em]\large User manual}
+\author{BM32, ESRF}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+
+These BLISS macros measure X-ray reflectivity (XRR) of the buried interface of bonded
+silicon assemblies on BM32 (GMT session). The samples are stacked in loaders, up to 50 per
+loader, and up to 13 loaders sit on kinematic mounts on the sample stage. The macros:
+
+\begin{itemize}
+\item read the list of samples of each stack from a spreadsheet prepared by the users;
+\item check everything (names, slots, thicknesses, functions, positions) before any motor moves;
+\item go to each sample, align it (incidence angle, height, position along the beam), save
+      its position, and measure its reflectivity with on-line processing;
+\item log every sample in a CSV file, skip a sample that fails and go on with the next one.
+\end{itemize}
+
+Figure~\ref{fig:workflow} shows the workflow of an experiment. Section~\ref{sec:quick}
+gives the commands in short; the following sections explain each step.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/workflow}
+\caption{Workflow of an experiment with the XRR macros.}
+\label{fig:workflow}
+\end{figure}
+
+\textbf{Conventions.} Commands are typed in the BLISS shell of the \texttt{gmt} session.
+Positions are in mm, angles in degrees. ``User'' and ``dial'' positions are the BLISS
+user and dial positions of a motor (section~\ref{sec:coordinates}).
+
+%======================================================================
+\section{Installation and loading}
+\label{sec:loading}
+
+The macros live in the Git repository \texttt{STardif/XRR}, checked out in
+\texttt{/data/bm32/inhouse/STAFF/SAM/GitHub/XRR}. Load them in the session with:
+
+\begin{lstlisting}
+user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export_global=True)
+\end{lstlisting}
+
+\texttt{xrr\_macros.py} executes the files of table~\ref{tab:files} in this order, in one
+shared name space, so they can call each other. Every function becomes available in the
+session. Reload with the same command after changing a file.
+
+\begin{table}[h]
+\centering
+\caption{Files of the repository.}
+\label{tab:files}
+\begin{tabular}{p{4.2cm}p{10.5cm}}
+\toprule
+File & Content \\
+\midrule
+\texttt{xrr/common.py} & live plot \texttt{xrr\_plot}, \texttt{XrrSampleFailed}, saving and recalling sample positions, attenuator helpers (\texttt{godb}, \texttt{try\_to\_move\_filters}) \\
+\texttt{xrr/optics\_alignment.py} & mirror (\texttt{tunemir}), monochromator check, direct beam scan, beam size \\
+\texttt{xrr/sample\_alignment.py} & elementary alignment scans and full sequences (\texttt{align}, \texttt{fast\_align}, \texttt{alignAM}) \\
+\texttt{xrr/sample\_measurement.py} & XRR scans with on-line processing (\texttt{measure}, \texttt{measureAM}) \\
+\texttt{xrr/macros.py} & older series macros (section~\ref{sec:other}) \\
+\texttt{xrr/runner.py} & the sample-sheet runner \texttt{run\_sheet}, default recipes, loader geometry \\
+\texttt{xrr/column\_check.py} & \texttt{check\_column\_height} \\
+\texttt{xrr/loader\_survey.py} & \texttt{survey\_loaders} \\
+\texttt{loaders/loaders\_gmt.yaml} & default loader file (section~\ref{sec:loaders}) \\
+\texttt{examples/} & sheet template \texttt{stacks\_template.xlsx}, \texttt{samples\_example.csv}, \texttt{mounting\_example.yml} \\
+\texttt{doc/} & this manual and the script drawing its figures \\
+\texttt{legacy/}, \texttt{archive/} & original macro file and old run scripts, not loaded \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What the session must provide}
+
+The macros use the following objects of the \texttt{gmt} session: the motors \texttt{vxpi},
+\texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{psi}, \texttt{the}, \texttt{vg4}; the
+counters \texttt{det} (raw) and \texttt{detc} (dead-time corrected); the attenuators
+\texttt{filters} and \texttt{fil}; the processing object \texttt{xrr\_processor}; the
+position database \texttt{pos} (mempositions); Flint, and the usual BLISS commands
+(\texttt{umv}, \texttt{fdscan}, \texttt{dscan}, \texttt{a2scan}, \texttt{cen},
+\texttt{newsample}, \texttt{newdataset}, \texttt{elog\_print}, \texttt{open\_bl}).
+
+The position database needs the profile \texttt{xyz\_bg1\_the} (motors \texttt{vxpi},
+\texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{the}); the runner refuses to start
+without it. Create it once with \texttt{pdef} if it is missing.
+
+Python packages: \texttt{pandas} to read the sheets, with \texttt{openpyxl} for
+\texttt{.xlsx} files (a \texttt{.csv} sheet needs only pandas), and \texttt{PyYAML}.
+
+\begin{quote}
+\textbf{Note.} Loading the macros creates the global \texttt{xrr\_plot} (the live curve
+plot). It is deliberately not called \texttt{p}: the session setup uses \texttt{p} for the
+attenuator preset (\texttt{usepm()}).
+\end{quote}
+
+%======================================================================
+\section{Geometry and coordinates}
+\label{sec:coordinates}
+
+\subsection{Motors}
+
+\begin{table}[h]
+\centering
+\caption{Motors used by the macros.}
+\label{tab:motors}
+\begin{tabular}{p{1.6cm}p{13cm}}
+\toprule
+Motor & Role \\
+\midrule
+\texttt{vxpi} & sample stage along the beam (selects the position along the samples) \\
+\texttt{vypi} & sample stage across the beam (selects the loader) \\
+\texttt{vzpi} & sample stage height (selects the sample in a stack) \\
+\texttt{bg1} & incidence angle $\theta$ \\
+\texttt{psi} & detector angle, $2\theta$ in the specular condition \\
+\texttt{the} & sample rotation, saved with the positions \\
+\texttt{vg4} & slit before the detector: 0.6 for the coarse bg1 scan, 0.05 otherwise \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{User and dial positions}
+
+After the homing (\texttt{refcage()} of the gmt setup) the dial of \texttt{vxpi},
+\texttt{vypi} and \texttt{vzpi} is 0 at mid-course. The user position of \texttt{vxpi} is
+equal to its dial, but the user positions of \texttt{vypi} and \texttt{vzpi} are set to the
+middle of their range, 100 and 37.5~mm: \emph{for vypi and vzpi, user and dial differ}. In
+the 2025 data, $\mathrm{vypi_{user}} = 100 - \mathrm{vypi_{dial}}$ and
+$\mathrm{vzpi_{user}} = \mathrm{vzpi_{dial}} + 37.5$.
+
+The macros move and compare \emph{user} positions, and the loader file holds user
+positions. The aligned position of each sample is saved as \emph{dial} positions (name
+ending in \texttt{\_dial}), so that it does not depend on the offsets.
+
+The user position of \texttt{bg1} is redefined at each alignment: 0 is the horizontal of
+the current sample. Only its dial can be compared between samples.
+
+\subsection{Loaders and kinematic mounts}
+
+The loaders sit on 13 kinematic mounts (km) in two staggered rows across the beam: km 1 to 6
+in the first row, km 7 to 13 in the second (figure~\ref{fig:km}). \textbf{The loader number
+used by the macros is the number of its kinematic mount}, 1 to 13. The km table of the gmt
+setup (\texttt{km()}) gives the vypi dial of each mount:
+
+\begin{itemize}
+\item km 1--6: $\mathrm{vypi_{dial}} = 76.35 - 30.1\,(n-1)$
+\item km 7--13: $\mathrm{vypi_{dial}} = 91.4 - 30.1\,(n-7)$
+\end{itemize}
+
+These values are a starting point: when many loaders are mounted the window where the beam
+crosses a single loader is narrow, and the vypi of each loader should be measured once
+(section~\ref{sec:survey}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/km_layout}
+\caption{The 13 kinematic mounts seen from above, at the vypi user positions of the km table.}
+\label{fig:km}
+\end{figure}
+
+\subsection{Samples in a loader}
+\label{sec:stackgeometry}
+
+Each sample is a bonded assembly (for example two 775~$\mu$m wafers, 1.55~mm); the
+interface measured is in its middle. The samples are stacked in the loader, slot 1 at the
+bottom (figure~\ref{fig:geometry}, left). Going up the stack, vzpi decreases
+(\texttt{vzpi\_direction} = $-1$). The interface of slot 1 is at
+$\mathrm{bottom} + \mathrm{direction} \times t_1/2$, and each next interface is
+$(t_n + t_{n+1})/2$ further, from the thicknesses in the sheet.
+
+Along the beam (figure~\ref{fig:geometry}, right), the loaders are mounted head to head: the
+far end of the samples (from vxpi 0) is at vxpi $+10$~mm in the first row and $-10$~mm in
+the second. A sample of length $L$ is therefore centred at $\pm(10 - L/2)$; the length comes
+from the sheet (default 4~mm, centre at $\pm 8$).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/geometry}
+\caption{Left: side view of a stack, with the reference ``bottom'' of the loader file. Right:
+position along the beam of a 4~mm sample in the first row and a 6~mm sample in the second.}
+\label{fig:geometry}
+\end{figure}
+
+%======================================================================
+\section{Quick start}
+\label{sec:quick}
+
+\begin{enumerate}
+\item Load the macros (section~\ref{sec:loading}).
+\item Users fill one sheet per stack, from \texttt{examples/stacks\_template.xlsx}
+      (section~\ref{sec:sheets}).
+\item When the stacks are mounted, write which stack is on which kinematic mount:
+\begin{lstlisting}
+stacks = {3: "/data/visitor/xx0000/bm32/FR_20261211.xlsx:stack1",
+          4: "/data/visitor/xx0000/bm32/FR_20261211.xlsx:stack2"}
+\end{lstlisting}
+\item Check the loader positions in \texttt{loaders/loaders\_gmt.yaml}; measure vypi with
+      \texttt{survey\_loaders()} if needed (section~\ref{sec:loaders}).
+\item Check everything without moving:
+\begin{lstlisting}
+run_sheet(stacks, dry_run=True)
+\end{lstlisting}
+\item Optionally, measure the column heights:
+\begin{lstlisting}
+check_column_height(stacks)
+\end{lstlisting}
+\item Run:
+\begin{lstlisting}
+run_sheet(stacks)
+\end{lstlisting}
+\item Rerun the samples that failed, with the command printed at the end of the run:
+\begin{lstlisting}
+run_sheet(stacks, only=["L03_sampleC", "L04_sampleK"])
+\end{lstlisting}
+\end{enumerate}
+
+%======================================================================
+\section{Preparing the sample sheets}
+\label{sec:sheets}
+
+Users describe each stack in one sheet, without knowing where it will be mounted. A sheet
+is a sheet of an Excel file (\texttt{.xlsx}, \texttt{.xlsm}, \texttt{.xls}) or a
+\texttt{.csv} file. An Excel file may hold several stacks, one per sheet; it is then given
+with the sheet name (\texttt{file.xlsx:stack1}).
+
+\subsection{Columns}
+
+The first row holds the column names (table~\ref{tab:columns}); one row per sample follows.
+
+\begin{table}[h]
+\centering
+\caption{Columns of a sample sheet.}
+\label{tab:columns}
+\begin{tabular}{p{2.4cm}p{1.8cm}p{10.3cm}}
+\toprule
+Column & Required & Content \\
+\midrule
+\texttt{slot} & yes & position in the stack: 1 = bottom-most, then 2, 3, \ldots{} with no gap \\
+\texttt{name} & yes & sample name: letters, digits, \_ and -, unique in the sheet \\
+\texttt{thickness\_mm} & yes & total thickness of the assembly (0.2 to 5~mm), e.g. 1.55 for 2 $\times$ 775~$\mu$m \\
+\texttt{length\_mm} & no & length along the beam, default 4~mm (at most 20~mm) \\
+\texttt{align} & no & alignment function, default \texttt{default\_align}; \texttt{none}: no alignment \\
+\texttt{measure} & no & measurement function, default \texttt{default\_measure}; \texttt{none}: no measurement \\
+any other & no & passed to the functions in \texttt{sample.extra} (e.g. a comment, a count time) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Rules:
+\begin{itemize}
+\item The row just under the column names may describe the columns: it is skipped when its
+      \texttt{slot} is not a number. Blank rows are skipped.
+\item \textbf{Every slot from 1 to the top sample must be listed}, because the height of
+      each sample is computed from the thicknesses below it. A sample that should not be
+      measured keeps its row, with \texttt{align} and \texttt{measure} set to \texttt{none}.
+\item Function names must exist in the session (section~\ref{sec:recipes}); a misspelled
+      name is reported by the dry run.
+\end{itemize}
+
+Example (\texttt{examples/samples\_example.csv}):
+
+\begin{lstlisting}
+slot,name,thickness_mm,length_mm,align,measure,comment
+1 is bottom-most,letters digits _ -,total thickness,default 4 mm,default default_align,default default_measure,
+1,P0823,1.55,,,,bottom-most sample
+2,P0824,1.55,,,,
+3,P0825,1.55,4,alignAM,measureAM,functions without argument work too
+4,P0826,1.55,,none,none,kept in the stack but not measured
+\end{lstlisting}
+
+\texttt{examples/stacks\_template.xlsx} has four sheets \texttt{stack1} to \texttt{stack4}
+with generic names (\texttt{sampleA}, \ldots); copy it for a new experiment.
+
+\subsection{Names in BLISS}
+
+In BLISS, each name is prefixed with the loader number: sample \texttt{SiSi\_17\_1000} on
+km 1 is \texttt{L01\_SiSi\_17\_1000}. This name is used for \texttt{newsample}, for the
+saved position (\texttt{L01\_SiSi\_17\_1000\_dial}), in the run log and in
+\texttt{only=}. Names therefore only have to be unique within a sheet, even when several
+users share a run.
+
+%======================================================================
+\section{Mounting: which stack on which loader}
+\label{sec:mounting}
+
+The stacks are assigned to the loaders when they are mounted, as a Python dict
+\texttt{\{loader: "file"\}} or \texttt{\{loader: "file:sheet"\}}:
+
+\begin{lstlisting}
+stacks = {1: "/path/FR_20261211.xlsx:SiSi",     # loader (km) 1 <- sheet SiSi
+          2: "/path/FR_20261211.xlsx:SipSiC",
+          3: "/path/other_user.xlsx"}            # single-sheet file: no sheet name needed
+\end{lstlisting}
+
+or as a YAML file with the same content, where relative paths are relative to the file
+(\texttt{examples/mounting\_example.yml}):
+
+\begin{lstlisting}
+# loader number (kinematic mount): file, or file:sheet
+1: stacks_template.xlsx:stack1
+2: stacks_template.xlsx:stack2
+5: samples_example.csv
+\end{lstlisting}
+
+\begin{lstlisting}
+run_sheet("/path/mounting.yml", dry_run=True)
+\end{lstlisting}
+
+A stack may be given to one loader only. The run log is written next to the mounting file
+(or next to the first stack file when a dict is given).
+
+%======================================================================
+\section{Loader positions}
+\label{sec:loaders}
+
+\subsection{The loader file}
+
+Each loader is described by three user positions that do not depend on the samples:
+
+\begin{description}
+\item[vypi] position of the loader across the beam;
+\item[vzpi] bottom of the column (slot 1 side, figure~\ref{fig:geometry});
+\item[vxpi] far end of the samples: $+10$ (km 1--6) or $-10$ (km 7--13).
+\end{description}
+
+They are kept in a loader file in the mempositions YAML format, readable by BLISS
+(\texttt{mempositions.readfromyaml}) and by samplescope. The default file is
+\texttt{loaders/loaders\_gmt.yaml} (constant \texttt{XRR\_DEFAULT\_LOADER\_FILE}), with one
+entry per kinematic mount:
+
+\begin{lstlisting}
+_profile:
+  loader: [vypi, vzpi, vxpi]
+_mposbase:
+  L01:
+    profile: loader
+    motlist: [vypi, vzpi, vxpi]
+    motpos: [23.65, 73.35, 10.0]     # vypi of the loader, bottom of the column, far end
+    date: 10/12/2026 17:53:39
+  ...
+vzpi_direction: -1                   # vzpi step from slot n to n+1
+\end{lstlisting}
+
+Its initial values come from the km table (vypi) and from the 2025 run (bottom of the column
+at vzpi 73.35). Values are matched to the motors by name, not by order. An entry may give
+only some of the motors; a loader missing from the file, or a motor missing from an entry,
+takes the km table value. \texttt{run\_sheet} and \texttt{check\_column\_height} use the
+default file unless another one is given as second argument:
+
+\begin{lstlisting}
+run_sheet(stacks, "/path/my_loaders.yaml", dry_run=True)
+\end{lstlisting}
+
+The dry run prints, for each loader, where its position comes from (\texttt{loader file},
+\texttt{km table}, or a mix).
+
+\begin{quote}
+\textbf{Do not copy dial values into the loader file}: it holds user positions, and for
+vypi and vzpi user and dial differ (section~\ref{sec:coordinates}).
+\end{quote}
+
+\subsection{Measuring the loader positions: survey\_loaders}
+\label{sec:survey}
+
+With bg1 at 0, the beam is blocked wherever a loader's column is in its path.
+\texttt{survey\_loaders()} scans vypi over the whole range (0 to 200~mm, 0.1~mm steps; the
+horizontal beam size is 0.5--0.7~mm) in the direct beam, 0.5~mm inside the columns from
+their bottom, and finds the blocked zones (intensity below half way between the blocked and
+free levels, after a 5-point smoothing). Each zone is matched to the loader whose expected
+vypi falls inside it. The suggested vypi is the centre of the zone, only when the zone
+contains a single expected loader; when loaders overlap as seen by the beam, the zones merge
+and the choice is left to you, from the plot.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/survey_simulated}
+\caption{What a survey scan looks like (\textbf{simulated}, not measured): each mounted
+loader blocks the beam over its width.}
+\label{fig:survey}
+\end{figure}
+
+\begin{lstlisting}
+result = survey_loaders()               # scan and table per km
+set_loader_vypi(result["suggested"])    # write the suggested vypi to the loader file
+set_loader_vypi({3: 84.1, 4: 114.2})    # or values read on the plot
+\end{lstlisting}
+
+Parameters of \texttt{survey\_loaders}: \texttt{loader\_file} (expected positions),
+\texttt{kms} (km numbers expected, default all 13), \texttt{vzpi\_position} (scan height),
+\texttt{step} (default 0.1~mm), \texttt{ct} (0.1~s), \texttt{fast} (continuous scan,
+default), \texttt{manual\_attenuators} (14), \texttt{vg4\_gap} (0.05),
+\texttt{vypi\_range} (default 0 to 200, clipped to the motor limits), \texttt{log} (CSV file
+with the scan). A scan of 2000 points takes a few minutes. It returns a dict with the zones,
+the result per km and the suggestions. It moves vypi, vzpi and bg1 and does not move them
+back.
+
+\texttt{set\_loader\_vypi(\{km: vypi\}, path=None)} rewrites the loader file (default
+\texttt{XRR\_DEFAULT\_LOADER\_FILE}) with the new vypi and keeps the other values. The
+default file is part of the repository: commit it once it holds measured values.
+
+\subsection{Looking at the loaders with samplescope}
+
+The loader file can be opened in samplescope (on gmt: x = vypi, y = vzpi, z = vxpi); it
+then shows the far end of the bottom of each column. Until samplescope uses the session's
+motor names (a fix has been requested), positions saved \emph{from} samplescope are written
+with other motor names and are refused by the macros.
+
+%======================================================================
+\section{Checking before running}
+\label{sec:checks}
+
+\subsection{Dry run}
+
+\texttt{run\_sheet(stacks, dry\_run=True)} reads every sheet and checks, before anything
+moves:
+
+\begin{itemize}
+\item the sheets: required columns present, every row readable, at least one sample;
+\item the names: letters, digits, \_ and -, unique within the sheet;
+\item the loader numbers: 1 to 13;
+\item the slots: 1 to N with no gap and no repeat in each stack;
+\item thickness between 0.2 and 5~mm, length between 0 and 20~mm;
+\item the align and measure functions: defined in the session, taking at most one argument;
+\item the position database: profile \texttt{xyz\_bg1\_the} defined.
+\end{itemize}
+
+Every problem is listed at once. If all is right it prints the plan: for each loader, its
+stack, number of samples, column height and vypi (with the origin of the position); for each
+sample, slot, BLISS name, thickness, length, estimated vzpi of the interface, estimated vxpi
+of the centre, and the two functions.
+
+\subsection{Column height check}
+
+\texttt{check\_column\_height(stacks)} compares the height of each column, measured in the
+direct beam, with the sum of the thicknesses of its sheet. With bg1 at 0, at the centre of
+the shortest sample of the column, vzpi is scanned over $\pm$\texttt{margin} around each end
+of the column: the beam is blocked inside the column and free outside. Each end is where the
+intensity crosses half way between the two levels; an end is refused when the contrast is
+below 0.5 or when the free beam is not on the outside.
+
+\begin{lstlisting}
+check_column_height(stacks)                    # every mounted loader
+check_column_height(stacks, loaders=[2])       # some loaders
+check_column_height(stacks, log="/path/columns.csv")
+\end{lstlisting}
+
+It prints, per loader, the expected and measured heights, their difference (also per
+sample), and the measured slot 1 interface against its estimate. A loader is flagged
+\texttt{check} when the difference exceeds \texttt{tolerance} (default
+\texttt{XRR\_COLUMN\_TOLERANCE\_MM} = 0.1~mm). The measured bottom of the column can be
+used to correct the vzpi of the loader file. Parameters: \texttt{margin} (0.5~mm),
+\texttt{npts} (100), \texttt{ct} (0.1~s), \texttt{fast}, \texttt{manual\_attenuators}
+(14), \texttt{vg4\_gap} (0.05), \texttt{tolerance}, \texttt{log}. Nothing is moved back.
+
+%======================================================================
+\section{Running}
+\label{sec:running}
+
+\begin{lstlisting}
+run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None, log=None)
+\end{lstlisting}
+
+\begin{description}
+\item[stacks] dict or mounting file (section~\ref{sec:mounting});
+\item[loader\_file] loader file, default \texttt{XRR\_DEFAULT\_LOADER\_FILE};
+\item[positions] position database where the aligned positions are saved, default the
+      session's \texttt{pos};
+\item[dry\_run] check and print the plan only;
+\item[only] list of BLISS names (\texttt{L03\_...}) to run, the others are skipped;
+\item[log] CSV run log, default \texttt{xrr\_run\_YYYYMMDD\_HHMMSS.csv} next to the
+      mounting file.
+\end{description}
+
+\subsection{What happens for each sample}
+
+The samples are run in loader order, then slot order. For each one:
+
+\begin{enumerate}
+\item \textbf{Go to the start position} (vypi, vzpi, vxpi, bg1 user 0 together):
+  \begin{itemize}
+  \item first sample of a loader in this run: vypi of the loader, vzpi of its interface
+        estimated from the bottom and the thicknesses, vxpi of its centre;
+  \item next samples: from the last aligned sample of the same loader, vzpi shifted by the
+        difference of the estimated heights, vxpi by the difference of the centres (different
+        lengths), bg1 user 0 = horizontal of that sample. A failed sample in between does not
+        matter.
+  \end{itemize}
+\item \texttt{newsample(<BLISS name>)}.
+\item \textbf{Alignment}: \texttt{newdataset("alignment")}, then the align function of the
+      sheet.
+\item \textbf{Save the position}: bg1 to 0, then \texttt{vxpi, vypi, vzpi, bg1, the} saved as
+      dials under \texttt{<name>\_dial} (an existing position is overwritten without
+      asking). Recall it later with \texttt{goto\_xrr\_position(pos, "L03\_sampleC")}.
+\item \textbf{Measurement}: \texttt{newdataset("measurement")}, then the measure function.
+\item \textbf{Log} one row in the CSV file.
+\end{enumerate}
+
+Within a stack, the vzpi step from the previous aligned sample is compared with the step
+expected from the thicknesses; a difference above 20\% of the thickness is printed in orange
+(a sample may be missing, or a thickness wrong).
+
+\subsection{Failures}
+
+A function signals a failed sample by raising an exception, for example
+\texttt{XrrSampleFailed} when vxpi does not converge. The sample is then marked
+\texttt{failed} in the log with the error, the error is sent to the electronic logbook, the
+attenuators are set back to automatic, and the run goes on with the next sample. At the end
+the run prints the failed samples and the command to rerun them:
+
+\begin{lstlisting}
+run finished: 46 ok, 2 failed, 0 skipped (log: .../xrr_run_20261211_093012.csv)
+failed: ['L03_sampleK', 'L04_sampleB']
+rerun them with: run_sheet({...}, None, only=['L03_sampleK', 'L04_sampleB'])
+\end{lstlisting}
+
+\texttt{Ctrl-C} stops the run (the current sample is not logged).
+
+\subsection{Run log}
+
+One row per sample, columns:
+
+\begin{table}[h]
+\centering
+\caption{Columns of the run log.}
+\label{tab:log}
+\begin{tabular}{p{4.2cm}p{10.5cm}}
+\toprule
+Column & Content \\
+\midrule
+\texttt{name}, \texttt{sheet\_name} & BLISS name and name in the sheet \\
+\texttt{source}, \texttt{loader}, \texttt{slot} & sheet (file:sheet), loader, slot \\
+\texttt{status}, \texttt{error} & \texttt{ok} or \texttt{failed}, and the error \\
+\texttt{start}, \texttt{align\_s}, \texttt{measure\_s} & start time, durations (s) \\
+\texttt{vxpi}, \texttt{vypi}, \texttt{vzpi} & aligned user positions \\
+\texttt{vxpi\_dial}, \texttt{vypi\_dial}, \texttt{vzpi\_dial}, \texttt{bg1\_dial} & aligned dial positions \\
+\texttt{vzpi\_step}, \texttt{vzpi\_step\_expected} & vzpi step from the previous aligned sample of the loader, measured and expected \\
+\texttt{vxpi\_change}, \texttt{bg1\_change} & change of vxpi and of the bg1 dial from that sample \\
+\texttt{position\_name}, \texttt{dataset} & saved position, data folder \\
+\texttt{recipe\_results} & what the functions returned (e.g. number of vxpi tries) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Duration}
+
+In the 2025 run (step scans), a sample took about 10~min of alignment and 32~min of
+measurement. The present alignment uses continuous scans and should be shorter; the log
+records the durations of each run, from which estimates can be made.
+
+%======================================================================
+\section{Alignment}
+\label{sec:alignment}
+
+\subsection{Fast and step scans}
+
+Every alignment scan exists in two forms, chosen with \texttt{fast}:
+
+\begin{description}
+\item[fast=True] (default) continuous scan (\texttt{fdscan}), attenuators in manual mode at a
+     fixed value, raw counter \texttt{det}. The automatic attenuators inhibit counting while a
+     filter moves, which does not work while the motor moves continuously. The attenuators
+     are set back to automatic after the scan.
+\item[fast=False] step scan (\texttt{dscan}, 0.3--0.7~s overhead per point), automatic
+     attenuators, dead-time corrected counter \texttt{detc}.
+\end{description}
+
+The attenuators are moved with \texttt{try\_to\_move\_filters(n)}, which retries a few times
+(the move fails at random) and raises an error rather than scanning with the wrong
+attenuation.
+
+\subsection{The alignment sequence: align}
+
+\begin{lstlisting}
+align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
+      vzpi_extent=.3, vzpi_npts=100, vzpi_ct=.1, vxpi_bg1=.3,
+      vxpi_repeats=1, vxpi_converge=False, direct_beam=True, fast=True, open_beamline=True)
+\end{lstlisting}
+
+\begin{enumerate}
+\item \textbf{Coarse bg1} (\texttt{align\_bg1\_coarse2}): vg4 at 0.6, bg1 =
+      \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} with
+      \texttt{coarse\_npts} points (0.2~s); bg1 goes to the centre of the peak, whose user
+      position is then set to \texttt{coarse\_bg1}.
+\item \textbf{Height} (\texttt{align\_vzpi\_fine2}): vg4 at 0.05, bg1 =
+      \texttt{bg1\_position}, psi = 2 bg1, vzpi scanned over $\pm$\texttt{vzpi\_extent};
+      the profile is fitted (\texttt{fitslit\_nobg}, or \texttt{cen} if the fit fails) and
+      vzpi goes to its centre.
+\item \textbf{Fine bg1} (\texttt{align\_bg1\_fine2}): vg4 0.05, step scan of bg1 over
+      $\pm$0.05 (50 points, 0.2~s, \texttt{detc}); bg1 user is set to \texttt{bg1\_position}
+      at the peak.
+\item \textbf{Position along the beam} (\texttt{align\_vxpi2}, section~\ref{sec:vxpi}),
+      \texttt{vxpi\_repeats} times, or until it converges if \texttt{vxpi\_converge}.
+\item \textbf{Fine bg1} again.
+\item \textbf{Direct beam} (\texttt{transmission\_direct\_beam}) if \texttt{direct\_beam}.
+\end{enumerate}
+
+\texttt{open\_beamline} opens the beamline first. \texttt{align} returns
+\texttt{\{"vxpi\_tries": ..., "vxpi\_last\_offset": ...\}}, written in the run log.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/archive_alignment}
+\caption{Coarse bg1 (zoom), vzpi and fine bg1 scans of a sample of the 2025 run (step scans,
+dashed line: centre of mass).}
+\label{fig:alignscans}
+\end{figure}
+
+Variants:
+\begin{description}
+\item[fast\_align()] coarse scan $\pm$0.5 with 100 points, no direct beam scan.
+\item[alignAM()] coarse scan $\pm$0.4 with 100 points, bg1 at 0.2 for the height and for
+     vxpi, vxpi aligned twice, no direct beam scan.
+\item[default\_align(sample)] the default of the sheets: \texttt{align} with vxpi aligned
+     until it converges and no direct beam scan (it is done in \texttt{default\_measure}).
+     The coarse scan is $\pm$1 with 200 points for the first sample of a loader, $\pm$0.5
+     with 100 points for the next ones, which start from the previous sample.
+\end{description}
+
+\subsection{Position along the beam (vxpi)}
+\label{sec:vxpi}
+
+The sample must be centred on the rotation axis of bg1. If the illuminated centre is at a
+distance $d$ from the axis, tilting the sample by $\pm\delta$ moves its surface up and down
+by $d \sin\delta$ (figure~\ref{fig:vxpiprinciple}). \texttt{align\_vxpi2} measures the height
+(vzpi scan, $\pm$0.075~mm, 150 points) at bg1 = $-\delta$ and $+\delta$
+(\texttt{vxpi\_bg1}, 0.3$^\circ$) and corrects vxpi by
+$d = \Delta\mathrm{vzpi} / (2\delta)$ ($\delta$ in radians).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/vxpi_principle}
+\caption{Principle of the vxpi alignment (angles exaggerated).}
+\label{fig:vxpiprinciple}
+\end{figure}
+
+With $\delta$ = 0.3$^\circ$, a correction of 0.1~mm corresponds to only 1~$\mu$m of height
+difference, the step of the vzpi scan: this alignment is the most sensitive to noise, and the
+step that fails most often (figure~\ref{fig:vxpidata}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/archive_vxpi}
+\caption{vzpi scans at bg1 = $-0.3$ and $+0.3$ for the two vxpi alignments of a sample of the
+2025 run. $\Delta$vzpi from the centres of mass; the first correction moved vxpi by
+0.18~mm, the second by $-0.09$~mm.}
+\label{fig:vxpidata}
+\end{figure}
+
+\texttt{align\_vxpi\_converge(tolerance=None, max\_tries=None, ...)} repeats the vxpi
+alignment until the correction is below \texttt{tolerance} (default
+\texttt{XRR\_VXPI\_TOLERANCE\_MM} = 0.25~mm), at most \texttt{max\_tries} times (default
+\texttt{XRR\_VXPI\_MAX\_TRIES} = 3), and raises \texttt{XrrSampleFailed} otherwise. The
+tolerance was chosen from the 2025 run (figure~\ref{fig:vxpistats}): the second correction
+was below 0.25~mm for 20 of the 21 samples.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/archive_vxpi_stats}
+\caption{vxpi corrections of the first and second alignment for each sample of the 2025 run.}
+\label{fig:vxpistats}
+\end{figure}
+
+\subsection{Transverse position (vypi)}
+
+\texttt{align\_vypi(fast=True, manual\_attenuators=14)} finds the two edges of a sample in
+the direct beam (vypi scans from $-13$ to $-7$ and from 7 to 13~mm relative to the current
+position) by fitting step functions.
+It is not part of the default sequence.
+
+%======================================================================
+\section{Measurement}
+\label{sec:measurement}
+
+\begin{lstlisting}
+measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
+        bg_psi_start=None, bg_psi_stop=None, bg_npts=None, bg_offset=.05, bg_count_time=None,
+        sample_length=4, direct_beam_amp=64351, dark_current=2000, beam_size=.042,
+        zrange=100, qmax=1., peak_distance=60, direct_beam=False, open_beamline=True)
+\end{lstlisting}
+
+\texttt{measure} runs (\texttt{xrr\_scan\_ewoks2}):
+
+\begin{enumerate}
+\item the \textbf{specular scan}: \texttt{a2scan} of psi from \texttt{psi\_start} to
+      \texttt{psi\_stop} with bg1 = psi/2, \texttt{npts} intervals, \texttt{count\_time} per
+      point;
+\item the \textbf{background scan}: the same with bg1 offset by \texttt{bg\_offset}; its range,
+      points and count time default to those of the specular scan;
+\item the \textbf{on-line processing} \texttt{xrr\_processor.run\_processing}.
+\end{enumerate}
+
+The XRR technique metadata are attached to the scans and to the dataset (ICAT). If
+\texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam()} runs first. All the
+processing parameters are set at each call, so nothing is inherited from a previous
+measurement:
+
+\begin{table}[h]
+\centering
+\caption{Processing parameters set by measure.}
+\label{tab:processing}
+\begin{tabular}{p{3.2cm}p{11.5cm}}
+\toprule
+Parameter & Meaning \\
+\midrule
+\texttt{sample\_length} & sample length along the beam (mm), for the footprint correction \\
+\texttt{direct\_beam\_amp} & intensity of the direct beam (normalisation) \\
+\texttt{dark\_current} & detector background \\
+\texttt{beam\_size} & vertical beam size (mm), from the vzpi scan \\
+\texttt{zrange}, \texttt{qmax}, \texttt{peak\_distance} & parameters of the analysis \\
+\texttt{itime} & count time, set to \texttt{count\_time} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/archive_measurement}
+\caption{Specular and background scans of a sample of the 2025 run.}
+\label{fig:measurement}
+\end{figure}
+
+Variants:
+\begin{description}
+\item[measureAM()] psi from $-0.2$ to 4, 2100 intervals of 0.5~s; background from 0.5 to 4 with
+     100 intervals, bg1 offset $-0.05$; \texttt{direct\_beam\_amp} 44137.
+\item[default\_measure(sample)] the default of the sheets: direct beam scan, then
+     \texttt{measure} with \texttt{sample\_length} from the sheet.
+\end{description}
+
+\texttt{transmission\_direct\_beam()}: vg4 at 0.05, attenuators via \texttt{godb()}, bg1 at
+0, step scan of psi over $\pm$0.02 (50 points, 1~s) with \texttt{detc}.
+
+%======================================================================
+\section{Writing your own alignment and measurement functions}
+\label{sec:recipes}
+
+The \texttt{align} and \texttt{measure} columns name functions (``recipes''). They are looked
+up by name in the session, so they can be written in any macro file loaded in the session
+(for example a user file loaded after \texttt{xrr\_macros.py}).
+
+\begin{itemize}
+\item A function with \textbf{one} required argument receives the sample (an
+      \texttt{XrrSample}); a function whose arguments all have defaults is called without any
+      (\texttt{align}, \texttt{alignAM}, \texttt{measure}, \texttt{measureAM}). A function
+      needing more arguments is refused by the dry run.
+\item It may return a dict, written in the \texttt{recipe\_results} column of the log.
+\item It signals a failed sample by raising an exception, preferably
+      \texttt{XrrSampleFailed("reason")}.
+\item \texttt{none} in the sheet means: no function.
+\end{itemize}
+
+Attributes of the sample:
+
+\begin{table}[h]
+\centering
+\caption{Attributes of XrrSample.}
+\label{tab:sample}
+\begin{tabular}{p{3.4cm}p{11.3cm}}
+\toprule
+Attribute & Content \\
+\midrule
+\texttt{name}, \texttt{sheet\_name} & BLISS name (\texttt{L03\_...}) and name in the sheet \\
+\texttt{loader}, \texttt{slot}, \texttt{source}, \texttt{row\_number} & where it comes from \\
+\texttt{thickness\_mm}, \texttt{length\_mm} & from the sheet \\
+\texttt{align}, \texttt{measure} & function names from the sheet \\
+\texttt{extra} & other columns of the sheet, as a dict \\
+\texttt{first\_in\_loader} & True if no sample of this loader was aligned before in this run \\
+\texttt{previous} & last aligned sample of the same loader (dict: name, slot, thickness, estimated and aligned positions, dials), or None \\
+\texttt{results} & dict filled during the run \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Examples:
+
+\begin{lstlisting}
+def alignSi(sample):
+    # narrower coarse scan after the first sample, vxpi until it converges
+    extent = 1 if sample.first_in_loader else .3
+    return align(coarse_extent=extent, coarse_npts=100, vxpi_converge=True, direct_beam=False)
+
+def measureLong(sample):
+    # count time from an extra column "count_time" of the sheet, default 2 s
+    ct = float(sample.extra.get("count_time", 2))
+    measure(count_time=ct, sample_length=sample.length_mm, direct_beam=True)
+
+def measureChecked(sample):
+    measure(sample_length=sample.length_mm, direct_beam=True)
+    if some_check_fails():
+        raise XrrSampleFailed("measurement looks wrong")
+\end{lstlisting}
+
+The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse2},
+\texttt{align\_vzpi\_fine2}, \texttt{align\_bg1\_fine2}, \texttt{align\_vxpi2},
+\texttt{align\_vxpi\_converge}, \texttt{align\_vypi}, \texttt{transmission\_direct\_beam},
+\texttt{measure} and \texttt{xrr\_scan\_ewoks2}.
+
+%======================================================================
+\section{Other macros}
+\label{sec:other}
+
+\subsection{Positions}
+
+\begin{description}
+\item[save\_xrr\_position(pos, name, ask=True)] bg1 to 0, then save \texttt{vxpi, vypi, vzpi,
+     bg1, the} as dials under \texttt{<name>\_dial} (``\_dial'' is added when missing:
+     mempositions stores dials only for names containing it). \texttt{ask=False} overwrites
+     without asking.
+\item[goto\_xrr\_position(pos, name)] go to a saved position (three \texttt{gpos} with short
+     pauses, in case a motor does not reach its position at once), then set the bg1 user
+     position to 0.
+\end{description}
+
+\subsection{Beam and optics}
+
+\begin{description}
+\item[godb()] attenuators to 15 in manual mode, psi to 0, attenuators back to automatic.
+\item[try\_to\_move\_filters(n, max\_tries=5)] attenuators to manual mode at \texttt{n}, with
+     retries.
+\item[tunemir()] scan of the mirror (\texttt{ma2}) on \texttt{mon4} and move to its centre.
+\item[monochromator\_check()] scan of \texttt{x2p} with the feedback off, then 20~s of
+     stabilisation.
+\item[beam\_size\_from\_vzpi\_scan()] vzpi scans at bg1 from 0.1 to 1, beam size from the fit.
+\end{description}
+
+\subsection{Series macros (before the runner)}
+
+\begin{description}
+\item[AcquireLoader(sampleNames, vxpi\_start, vzpi\_start)] align and measure a list of
+     samples going down the stack by fixed steps (1.55~mm, 1.45~mm for AlN).
+\item[acquire\_sample\_series\_at\_delta\_vypi(sampleNames, delta\_vypi, vypi\_label, ...)]
+     for saved positions: go there, offset vypi, align and measure; \texttt{check\_only=True}
+     (or \texttt{test\_acquire\_sample\_series\_at\_delta\_vypi}) only visits the positions.
+\end{description}
+
+These macros are kept for existing scripts; \texttt{run\_sheet} replaces them for new
+experiments.
+
+%======================================================================
+\section{Reference}
+\label{sec:reference}
+
+\subsection{Constants}
+
+They can be changed in the session (e.g. \texttt{XRR\_VXPI\_TOLERANCE\_MM = 0.3}) until the
+macros are reloaded.
+
+\begin{table}[h]
+\centering
+\caption{Constants.}
+\label{tab:constants}
+\begin{tabular}{p{5.6cm}p{2.2cm}p{6.9cm}}
+\toprule
+Name & Value & Meaning \\
+\midrule
+\texttt{XRR\_VXPI\_TOLERANCE\_MM} & 0.25 & vxpi correction below which vxpi is aligned \\
+\texttt{XRR\_VXPI\_MAX\_TRIES} & 3 & vxpi alignments before giving up \\
+\texttt{XRR\_COLUMN\_TOLERANCE\_MM} & 0.1 & column height difference flagged \\
+\texttt{XRR\_DEFAULT\_LENGTH\_MM} & 4 & sample length when the sheet gives none \\
+\texttt{XRR\_THICKNESS\_RANGE\_MM} & (0.2, 5) & accepted thicknesses \\
+\texttt{XRR\_KM\_NUMBERS} & 1--13 & loader (kinematic mount) numbers \\
+\texttt{XRR\_KM\_VXPI\_FAR\_END\_MM} & 10 & far end of the samples ($\pm$) \\
+\texttt{XRR\_LOADER\_BASE\_VZPI} & 73.35 & bottom of the column when the loader file gives none \\
+\texttt{XRR\_VZPI\_DIRECTION} & $-1$ & vzpi step from slot n to n+1 \\
+\texttt{XRR\_DEFAULT\_LOADER\_FILE} & & \texttt{loaders/loaders\_gmt.yaml} \\
+\texttt{XRR\_POSITION\_PROFILE} & & \texttt{xyz\_bg1\_the} \\
+\texttt{XRR\_SURVEY\_VYPI\_RANGE} & (0, 200) & vypi range of the survey \\
+\texttt{XRR\_SURVEY\_STEP\_MM} & 0.1 & vypi step of the survey \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Functions of the runner}
+
+\begin{description}
+\item[run\_sheet(stacks, loader\_file=None, positions=None, dry\_run=False, only=None, log=None)]
+     section~\ref{sec:running}.
+\item[check\_column\_height(stacks, loader\_file=None, loaders=None, ...)] section~\ref{sec:checks}.
+\item[survey\_loaders(...)], \textbf{set\_loader\_vypi(values, path=None)} section~\ref{sec:survey}.
+\item[read\_stacks(stacks)] read the sheets: (samples, sources, log folder).
+\item[check\_samples(samples, positions=None)] the checks of the dry run.
+\item[loader\_table(samples, loader\_file=None)] positions of the mounted loaders.
+\item[read\_loader\_file(path)], \textbf{write\_loader\_file(path, loaders)} read and write a
+     loader file.
+\item[km\_vypi\_dial(km)], \textbf{km\_default\_position(km)} km table.
+\item[sample\_vxpi(sample, table)] vxpi of the centre of a sample.
+\item[bliss\_sample\_name(loader, name)] \texttt{L03\_name}.
+\end{description}
+
+%======================================================================
+\section{Troubleshooting}
+\label{sec:troubleshooting}
+
+\begin{description}
+\item[``missing column(s)''] the first row of the sheet must hold the column names exactly
+     (\texttt{slot}, \texttt{name}, \texttt{thickness\_mm}, \ldots).
+\item[``has N sheets: give file:sheet''] the Excel file has several sheets: add
+     \texttt{:sheetname}.
+\item[``slots must be 1 to N with no gap''] list every slot; keep a row with \texttt{none}
+     for a sample not to measure.
+\item[``recipe ... is not defined in the session''] load the macro file that defines it, or
+     correct the name.
+\item[``Import openpyxl failed''] the Python environment of the session cannot read
+     \texttt{.xlsx}: install \texttt{openpyxl}, or save the sheet as \texttt{.csv}.
+\item[``position database has no profile xyz\_bg1\_the''] define it with \texttt{pdef}.
+\item[``vxpi did not converge''] check the sample in the plots; it can be rerun with
+     \texttt{only=}, or with a larger tolerance
+     (\texttt{align\_vxpi\_converge(tolerance=...)} in a recipe).
+\item[``could not move fil''] the attenuators did not move after several tries; the sample is
+     failed and the run goes on.
+\item[vzpi step printed in orange] the aligned height differs from the expected step: check
+     the thicknesses, or whether a sample is missing or tilted.
+\item[the first sample of a loader is not found] check vypi (survey) and the bottom of the
+     column (\texttt{check\_column\_height}) in the loader file.
+\end{description}
+
+%======================================================================
+\section{Validation status}
+\label{sec:status}
+
+The runner, the column check and the survey have been written and checked for syntax, but
+\textbf{not yet run on the beamline}. Before the first unattended run, check in the session:
+
+\begin{itemize}
+\item a dry run reads the real sheets (pandas and openpyxl in the session);
+\item the conversion of the km table to vypi user positions (sign and offset of vypi);
+\item the bottom of the column (vzpi 73.35) with \texttt{check\_column\_height};
+\item the channel names of the motors after a continuous scan, and the attenuation 14 for
+      the direct beam scans;
+\item the vypi survey on a few loaders before relying on its suggestions.
+\end{itemize}
+
+\appendix
+%======================================================================
+\section{The 2025 run}
+\label{sec:archive}
+
+The data figures of this manual come from the run of September 2025 (21 samples: 3 FR\_SiN
+on one loader and 18 Axel samples on another), measured with the procedure these macros
+replace (step scans, \texttt{ascan}, counters \texttt{det} and \texttt{detcor}). Main
+numbers:
+
+\begin{itemize}
+\item vzpi step between neighbours: $-1.552 \pm 0.003$~mm (assemblies of 2 $\times$
+      0.775~mm), confirming the vzpi direction $-1$;
+\item bottom of the column of the Axel loader (slot 1 interface 72.57 plus half its
+      thickness): vzpi 73.35;
+\item bg1 dial between neighbours: usually below 0.07$^\circ$, once 0.35$^\circ$;
+\item vxpi between neighbours: up to about 0.6~mm; aligned vxpi 7.7 to 8.3 for 4~mm samples
+      in the first row (expected 8.0);
+\item vxpi second correction above 0.1~mm for 4 samples of 21, above 0.25~mm for one;
+\item 10~min of alignment and 32~min of measurement per sample.
+\end{itemize}
+
+\end{document}
