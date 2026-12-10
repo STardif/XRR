@@ -4,10 +4,10 @@ Sample-sheet runner: align and measure every sample of the stacks mounted in the
     stacks = {1: "/path/FR_20261211.xlsx:SiSi",     # loader 1 <- sheet SiSi of that file
               2: "/path/FR_20261211.xlsx:SipSiC",
               3: "/path/other_user.xlsx"}            # single-sheet file: no sheet name needed
-    run_sheet(stacks, "/path/loaders.yml", dry_run=True)  # check everything, print the plan
-    run_sheet(stacks, "/path/loaders.yml")                # run
-    run_sheet(stacks, "/path/loaders.yml", only=["L02_SipSiC_18_25"])  # rerun some samples
-    run_sheet("/path/mounting.yml", "/path/loaders.yml")  # same, assignment saved in a file
+    run_sheet(stacks, "/path/loaders.yaml", dry_run=True)  # check everything, print the plan
+    run_sheet(stacks, "/path/loaders.yaml")                # run
+    run_sheet(stacks, "/path/loaders.yaml", only=["L02_SipSiC_18_25"])  # rerun some samples
+    run_sheet("/path/mounting.yml", "/path/loaders.yaml")  # same, assignment saved in a file
 
 Stacks and loaders: users prepare one sheet per stack, without knowing where it will be
 mounted; the loader of each stack is given when the samples are mounted, either as a dict

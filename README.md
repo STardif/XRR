@@ -32,11 +32,11 @@ knowing where it will be mounted. The loader of each stack is given at mounting 
 
 ```python
 stacks = {1: "/path/FR_20261211.xlsx:SiSi", 2: "/path/FR_20261211.xlsx:SipSiC", 3: "/path/other.xlsx"}
-run_sheet(stacks, "/path/loaders.yml", dry_run=True)   # check everything, print the plan per loader
-run_sheet(stacks, "/path/loaders.yml")                 # run
-run_sheet(stacks, "/path/loaders.yml", only=["L02_SipSiC_18_25"])  # rerun some samples
-run_sheet("/path/mounting.yml", "/path/loaders.yml")   # same, with the assignment saved in a file
-check_column_height(stacks, "/path/loaders.yml")       # column heights against the sheets
+run_sheet(stacks, "/path/loaders.yaml", dry_run=True)   # check everything, print the plan per loader
+run_sheet(stacks, "/path/loaders.yaml")                 # run
+run_sheet(stacks, "/path/loaders.yaml", only=["L02_SipSiC_18_25"])  # rerun some samples
+run_sheet("/path/mounting.yml", "/path/loaders.yaml")   # same, with the assignment saved in a file
+check_column_height(stacks, "/path/loaders.yaml")       # column heights against the sheets
 ```
 
 - **Sheet** (one per stack, column names in the first row): `slot` (1 = bottom-most, no gap), `name`
@@ -48,7 +48,7 @@ check_column_height(stacks, "/path/loaders.yml")       # column heights against 
   (sample, saved position `L01_SiSi_17_1000_dial`, run log).
 - **Mounting** (`examples/mounting_example.yml`): `loader: file` or `loader: file:sheet`; a file with
   several sheets needs the sheet name.
-- **Loader file** (`examples/loaders_example.yml`): one mempositions entry per loader with motors
+- **Loader file** (`examples/loaders_example.yaml`): one mempositions entry per loader with motors
   `[vypi, vzpi, vxpi]` (vzpi of the slot 1 interface). The same file can be opened in samplescope.
 - **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`

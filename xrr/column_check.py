@@ -4,9 +4,9 @@ two vzpi scans in the direct beam (one at each end of the column), with the sum 
 thicknesses in its sheet.
 
     stacks = {1: "/path/FR_20261211.xlsx:SiSi", 2: "/path/FR_20261211.xlsx:SipSiC"}
-    check_column_height(stacks, "/path/loaders.yml")              # every mounted loader
-    check_column_height(stacks, "/path/loaders.yml", loaders=[2])  # some loaders
-    check_column_height("/path/mounting.yml", "/path/loaders.yml")
+    check_column_height(stacks, "/path/loaders.yaml")              # every mounted loader
+    check_column_height(stacks, "/path/loaders.yaml", loaders=[2])  # some loaders
+    check_column_height("/path/mounting.yml", "/path/loaders.yaml")
 
 stacks: the same as for run_sheet (dict or mounting YAML file).
 
