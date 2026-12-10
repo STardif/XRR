@@ -91,7 +91,7 @@ def align_vxpi2(bg1_low=-.3, bg1_high=.3, ct_low=.2, ct_high=.2, extent = .075, 
     return delta_vzpi, vxpi_offset
 
 
-XRR_VXPI_TOLERANCE_MM = 0.1   # TO SET from past runs: |vxpi_offset| below which vxpi is aligned
+XRR_VXPI_TOLERANCE_MM = 0.1   # |vxpi_offset| (mm) below which vxpi is aligned; refine from run logs
 XRR_VXPI_MAX_TRIES = 3
 
 
