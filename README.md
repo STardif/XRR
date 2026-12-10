@@ -32,11 +32,12 @@ knowing where it will be mounted. The loader of each stack is given at mounting 
 
 ```python
 stacks = {1: "/path/FR_20261211.xlsx:SiSi", 2: "/path/FR_20261211.xlsx:SipSiC", 3: "/path/other.xlsx"}
-run_sheet(stacks, "/path/loaders.yaml", dry_run=True)   # check everything, print the plan per loader
-run_sheet(stacks, "/path/loaders.yaml")                 # run
-run_sheet(stacks, "/path/loaders.yaml", only=["L02_SipSiC_18_25"])  # rerun some samples
-run_sheet("/path/mounting.yml", "/path/loaders.yaml")   # same, with the assignment saved in a file
-check_column_height(stacks, "/path/loaders.yaml")       # column heights against the sheets
+run_sheet(stacks, dry_run=True)                  # check everything, print the plan per loader
+run_sheet(stacks)                                # run
+run_sheet(stacks, only=["L02_SipSiC_18_25"])     # rerun some samples
+run_sheet("/path/mounting.yml")                  # same, with the assignment saved in a file
+run_sheet(stacks, "/path/loaders.yaml")          # with measured loader positions
+check_column_height(stacks)                      # column heights against the sheets
 ```
 
 - **Sheet** (one per stack, column names in the first row): `slot` (1 = bottom-most, no gap), `name`
@@ -48,16 +49,21 @@ check_column_height(stacks, "/path/loaders.yaml")       # column heights against
   (sample, saved position `L01_SiSi_17_1000_dial`, run log).
 - **Mounting** (`examples/mounting_example.yml`): `loader: file` or `loader: file:sheet`; a file with
   several sheets needs the sheet name.
-- **Loader file** (`examples/loaders_example.yaml`): one mempositions entry per loader with motors
-  `[vypi, vzpi, vxpi]` (vzpi of the slot 1 interface), in user positions (vypi and vzpi user
-  positions differ from their dials on gmt). The same file can be opened in samplescope.
+- **Loader number = kinematic mount** (1-6 first row, 7-13 second row, as `km()` in the gmt setup).
+  Positions are derived from it: vypi from the mount, vxpi from the far end of the samples
+  (+10 mm for km 1-6, -10 mm for km 7-13, loaders head to head: a sample of length L is centred at
+  ±(10 - L/2)), vzpi from the bottom of the column (`XRR_LOADER_BASE_VZPI`) and the thicknesses.
+- **Loader file** (optional, `examples/loaders_example.yaml`): measured positions overriding the
+  derived ones, one mempositions entry per loader with any of vypi, vzpi (slot 1 interface) and
+  vxpi (centre of the slot 1 sample), in user positions (vypi and vzpi user positions differ from
+  their dials on gmt). The same file can be opened in samplescope.
 - **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
   and `sample.previous` for narrower scans within a stack); a function whose arguments all have
   defaults (`align`, `alignAM`, `measure`, `measureAM`) is called without any. Raise `XrrSampleFailed`
   (or any exception) to mark the sample failed: the run goes on with the next one.
 - `check_column_height` scans both ends of each column in the direct beam and compares the measured
-  height with the sheet (and slot 1's vzpi with the loader table).
+  height with the sheet (and slot 1's vzpi with the estimate).
 - Each aligned position is saved as `<name>_dial` (overwritten without asking). A CSV log (source,
   user and dial positions, vzpi step, vxpi and bg1 changes, status, durations) is written next to
   the mounting file.

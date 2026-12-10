@@ -4,10 +4,11 @@ Sample-sheet runner: align and measure every sample of the stacks mounted in the
     stacks = {1: "/path/FR_20261211.xlsx:SiSi",     # loader 1 <- sheet SiSi of that file
               2: "/path/FR_20261211.xlsx:SipSiC",
               3: "/path/other_user.xlsx"}            # single-sheet file: no sheet name needed
-    run_sheet(stacks, "/path/loaders.yaml", dry_run=True)  # check everything, print the plan
-    run_sheet(stacks, "/path/loaders.yaml")                # run
-    run_sheet(stacks, "/path/loaders.yaml", only=["L02_SipSiC_18_25"])  # rerun some samples
-    run_sheet("/path/mounting.yml", "/path/loaders.yaml")  # same, assignment saved in a file
+    run_sheet(stacks, dry_run=True)                  # check everything, print the plan
+    run_sheet(stacks)                                # run
+    run_sheet(stacks, only=["L02_SipSiC_18_25"])     # rerun some samples
+    run_sheet("/path/mounting.yml")                  # same, assignment saved in a file
+    run_sheet(stacks, "/path/loaders.yaml")          # with measured loader positions
 
 Stacks and loaders: users prepare one sheet per stack, without knowing where it will be
 mounted; the loader of each stack is given when the samples are mounted, either as a dict
@@ -32,19 +33,32 @@ The first row under the column names may describe the columns: it is skipped if 
 is not a number. Blank rows are skipped. Any other column is passed to the recipes in
 sample.extra (e.g. a count time).
 
-Loader file: mempositions YAML (same format as mpos.py writetoyaml and samplescope),
-one position per loader, motors [vypi, vzpi, vxpi], in USER positions (as mpos and
-samplescope save them). On gmt the dials are 0 at mid-course after homing; vxpi user =
-dial, but vypi and vzpi user positions are offset to mid-range (100 and 37.5 mm), so their
-user and dial values differ. The run moves and compares user positions; the aligned
-positions themselves are saved as dials (<name>_dial).
+Loaders: the loader number is the number of the kinematic mount (km) it sits on, 1 to 13,
+as in gmt.km(), in two staggered rows across the beam (top view, beam going down):
+    wall |     6    5    4    3   2   1       | door
+         |  13   12   11   10   9   8   7     |
+Positions are derived from it:
+    vypi   the km position (dial, as gmt.km), converted to user
+    vxpi   loaders are mounted head to head: the far end of the samples (from vxpi 0) is at
+           vxpi +10 mm (km 1-6) or -10 mm (km 7-13), so a sample of length L is centred at
+           +(10 - L/2) or -(10 - L/2)
+    vzpi   slot 1 interface = bottom of the column (XRR_LOADER_BASE_VZPI) + direction * t1/2,
+           the next slots follow with the thicknesses (vzpi_direction -1: vzpi decreases)
+Motor coordinates: dials are 0 at mid-course after homing (gmt.refcage); vxpi user = dial,
+vypi and vzpi user positions are offset to mid-range (100 and 37.5 mm). The run moves and
+compares user positions; the aligned positions themselves are saved as dials (<name>_dial).
+
+Loader file (optional): measured positions overriding the derived ones, mempositions YAML
+(same format as mpos.py writetoyaml and samplescope), in USER positions; an entry may give
+any of vypi, vzpi (slot 1 interface) and vxpi (centre of the slot 1 sample, then the far
+end follows from its length):
     _profile:
       loader: [vypi, vzpi, vxpi]
     _mposbase:
       L01:
         profile: loader
         motlist: [vypi, vzpi, vxpi]
-        motpos: [85.0, 72.65, 8.3]       # vypi of the loader, vzpi of the slot 1 interface, vxpi
+        motpos: [23.65, 72.57, 8.0]
         date: 10/12/2026 10:50:00
     vzpi_direction: -1                   # optional: sign of the vzpi step from slot n to n+1
 
@@ -77,6 +91,13 @@ XRR_SHEET_EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv")
 XRR_THICKNESS_RANGE_MM = (0.2, 5.0)    # outside this range the sheet is refused
 XRR_POSITION_PROFILE = "xyz_bg1_the"   # mempositions profile used by save_xrr_position
 
+# Loader geometry (see the module docstring and gmt.km)
+XRR_KM_NUMBERS = range(1, 14)          # kinematic mounts 1-6 (first row) and 7-13 (second row)
+XRR_KM_VXPI_FAR_END_MM = 10.0          # far end of the samples: +10 (km 1-6) or -10 (km 7-13)
+XRR_LOADER_BASE_VZPI = 73.35           # user vzpi of the bottom of the column (slot 1 side);
+                                       # from Axel_01 (slot 1) in ihma726: refine with check_column_height
+XRR_VZPI_DIRECTION = -1                # vzpi step from slot n to n+1
+
 
 def bliss_sample_name(loader, name):
     """Name used in BLISS for a sample of a loader: L01_<name>."""
@@ -95,7 +116,7 @@ class XrrSample:
     extra:            other columns of the sheet, as a dict
     first_in_loader:  True if no sample of this loader was aligned before in this run
     previous:         last sample of the same loader aligned in this run (dict: name, slot,
-                      thickness_mm, estimated_vzpi, user positions vxpi, vypi, vzpi and
+                      thickness_mm, estimated_vzpi, estimated_vxpi, user positions vxpi, vypi, vzpi and
                       dials vxpi_dial, vypi_dial, vzpi_dial, bg1_dial), or None
     results:          dict filled during the run (written to the log)
     """
@@ -166,8 +187,8 @@ def _loader_number(key):
 
 def read_loader_file(path):
     """
-    Read the loader positions (mempositions YAML format).
-    Returns ({loader number: {"vypi": .., "vzpi": .., "vxpi": ..}}, vzpi_direction).
+    Read measured loader positions (mempositions YAML format, user positions).
+    Returns ({loader number: {motor: value} for any of vypi, vzpi, vxpi}, vzpi_direction).
     Values are matched to motors by the names in motlist, not by order.
     """
     import yaml
@@ -180,16 +201,79 @@ def read_loader_file(path):
         number = _loader_number(key)
         if number in loaders:
             raise ValueError(f"{path}: loader {number} defined twice")
+        if number not in XRR_KM_NUMBERS:
+            raise ValueError(f"{path}: loader {key}: the loader number is the kinematic mount, "
+                             f"{XRR_KM_NUMBERS.start} to {XRR_KM_NUMBERS.stop - 1}")
         motors = dict(zip(entry["motlist"], entry["motpos"]))
-        missing = [m for m in ("vypi", "vzpi", "vxpi") if m not in motors]
-        if missing:
-            raise ValueError(f"{path}: loader {key} has no position for {missing} "
+        known = {m: float(motors[m]) for m in ("vypi", "vzpi", "vxpi") if m in motors}
+        if not known:
+            raise ValueError(f"{path}: loader {key} has none of vypi, vzpi, vxpi "
                              f"(motlist is {entry['motlist']})")
-        loaders[number] = {m: float(motors[m]) for m in ("vypi", "vzpi", "vxpi")}
-    direction = data.get("vzpi_direction", -1)
+        loaders[number] = known
+    direction = data.get("vzpi_direction", XRR_VZPI_DIRECTION)
     if direction not in (-1, 1):
         raise ValueError(f"{path}: vzpi_direction must be -1 or 1, not {direction!r}")
     return loaders, direction
+
+
+def km_vypi_dial(km_number):
+    """vypi dial of a kinematic mount (as gmt.km)."""
+    if 1 <= km_number <= 6:
+        return 76.35 - (km_number - 1) * 30.1
+    if 7 <= km_number <= 13:
+        return 91.4 - (km_number - 7) * 30.1
+    raise ValueError(f"kinematic mount {km_number}: must be 1 to 13")
+
+
+def km_vxpi_side(km_number):
+    """+1 for the first row (km 1-6, far end at vxpi +10), -1 for the second (km 7-13)."""
+    km_vypi_dial(km_number)  # checks the number
+    return 1 if km_number <= 6 else -1
+
+
+def _vypi_dial_to_user(dial):
+    return vypi.sign * dial + vypi.offset
+
+
+def loader_table(samples, loader_file=None):
+    """
+    Positions of every mounted loader, from its kinematic mount, overridden by the loader
+    file when given. Returns ({loader: {"vypi", "vzpi" (slot 1 interface), "vxpi_far_end",
+    "side", "source"}}, vzpi_direction).
+    """
+    measured, direction = read_loader_file(loader_file) if loader_file else ({}, XRR_VZPI_DIRECTION)
+    table = {}
+    for loader in sorted({s.loader for s in samples}):
+        if loader not in XRR_KM_NUMBERS:
+            continue  # refused by check_samples
+        side = km_vxpi_side(loader)
+        slot1 = [s for s in samples if s.loader == loader and s.slot == 1]
+        t1 = slot1[0].thickness_mm if slot1 else 0.0
+        l1 = slot1[0].length_mm if slot1 else XRR_DEFAULT_LENGTH_MM
+        entry = {"vypi": _vypi_dial_to_user(km_vypi_dial(loader)),
+                 "vzpi": XRR_LOADER_BASE_VZPI + direction * t1 / 2,
+                 "vxpi_far_end": side * XRR_KM_VXPI_FAR_END_MM,
+                 "side": side, "source": "km"}
+        override = measured.get(loader, {})
+        if "vypi" in override:
+            entry["vypi"] = override["vypi"]
+        if "vzpi" in override:
+            entry["vzpi"] = override["vzpi"]
+        if "vxpi" in override:
+            entry["vxpi_far_end"] = override["vxpi"] + side * l1 / 2
+        if override:
+            entry["source"] = "km + loader file (" + ", ".join(sorted(override)) + ")"
+        table[loader] = entry
+    unused = sorted(set(measured) - set(table))
+    if unused:
+        print(ORANGE(f"loader file: loader(s) {unused} not mounted, ignored"))
+    return table, direction
+
+
+def sample_vxpi(sample, table):
+    """vxpi of the centre of a sample: far end of its loader minus half its length."""
+    entry = table[sample.loader]
+    return entry["vxpi_far_end"] - entry["side"] * sample.length_mm / 2
 
 
 def _split_stack(spec):
@@ -361,7 +445,7 @@ def _call_recipe(recipe, sample):
     return recipe()
 
 
-def check_samples(samples, loaders, positions=None):
+def check_samples(samples, positions=None):
     """
     Check every stack before anything moves. Raises ValueError listing every problem.
     """
@@ -374,16 +458,17 @@ def check_samples(samples, loaders, positions=None):
         if s.name in names:
             errors.append(f"{where}: name already used in row {names[s.name]}")
         names.setdefault(s.name, s.row_number)
-        if s.loader not in loaders:
-            errors.append(f"{where}: loader {s.loader} is not in the loader file "
-                          f"(known: {sorted(loaders)})")
+        if s.loader not in XRR_KM_NUMBERS:
+            errors.append(f"{where}: loader {s.loader}: the loader number is the kinematic "
+                          f"mount, {XRR_KM_NUMBERS.start} to {XRR_KM_NUMBERS.stop - 1}")
         if s.slot < 1:
             errors.append(f"{where}: slot must be 1 or more")
         low, high = XRR_THICKNESS_RANGE_MM
         if not low <= s.thickness_mm <= high:
             errors.append(f"{where}: thickness {s.thickness_mm} mm outside {low}-{high} mm")
-        if s.length_mm <= 0:
-            errors.append(f"{where}: length {s.length_mm} mm must be positive")
+        if not 0 < s.length_mm <= 2 * XRR_KM_VXPI_FAR_END_MM:
+            errors.append(f"{where}: length {s.length_mm} mm must be positive and at most "
+                          f"{2 * XRR_KM_VXPI_FAR_END_MM} mm")
         for recipe_name in (s.align, s.measure):
             try:
                 _find_recipe(recipe_name)
@@ -430,11 +515,14 @@ def _print_plan(samples, sources, loaders, direction):
         stack = [s for s in samples if s.loader == loader]
         height = sum(s.thickness_mm for s in stack)
         print(GREEN(f"\nloader {loader} <- {sources[loader]}: {len(stack)} samples, "
-                    f"column {height:.3f} mm, vypi {loaders[loader]['vypi']:.3f}"))
-        print(f"  {'slot':>4}  {'name in BLISS':<30} {'thick':>6} {'length':>6} {'vzpi est':>9}  align / measure")
+                    f"column {height:.3f} mm, vypi {loaders[loader]['vypi']:.3f} "
+                    f"({loaders[loader]['source']})"))
+        print(f"  {'slot':>4}  {'name in BLISS':<30} {'thick':>6} {'length':>6} {'vzpi est':>9} "
+              f"{'vxpi est':>9}  align / measure")
         for s in stack:
             print(f"  {s.slot:>4}  {s.name:<30} {s.thickness_mm:>6.3f} {s.length_mm:>6.2f} "
-                  f"{_estimated_vzpi(s, samples, loaders, direction):>9.3f}  {s.align} / {s.measure}")
+                  f"{_estimated_vzpi(s, samples, loaders, direction):>9.3f} "
+                  f"{sample_vxpi(s, loaders):>9.3f}  {s.align} / {s.measure}")
 
 
 # ---------------------------------------------------------------------------
@@ -500,11 +588,13 @@ def _go_to_start(sample, samples, loaders, direction, current_vypi):
     if sample.previous is not None:
         # last sample of this loader aligned in this run (not always the slot just
         # below, if one failed): start from it, stepping by the thicknesses in between
+        # vxpi: aligned vxpi of that sample, shifted by the difference of the centres
+        # (all samples of a loader share the same far end)
         target_vzpi = sample.previous["vzpi"] + estimated_vzpi - sample.previous["estimated_vzpi"]
-        target_vxpi = sample.previous["vxpi"]
+        target_vxpi = sample.previous["vxpi"] + sample_vxpi(sample, loaders) - sample.previous["estimated_vxpi"]
     else:
         target_vzpi = estimated_vzpi
-        target_vxpi = loaders[sample.loader]["vxpi"]
+        target_vxpi = sample_vxpi(sample, loaders)
     if current_vypi is None or abs(current_vypi - target_vypi) > 1e-3:
         print(GREEN(f"going to loader {sample.loader}: vypi {target_vypi:.3f}"))
     # user positions (loader table and previous sample are user positions); bg1 user 0 =
@@ -513,13 +603,14 @@ def _go_to_start(sample, samples, loaders, direction, current_vypi):
     return target_vypi
 
 
-def run_sheet(stacks, loader_file, positions=None, dry_run=False, only=None, log=None):
+def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None, log=None):
     """
     Align and measure every sample of the mounted stacks, in loader then slot order.
 
     stacks:       {loader number: "file" or "file:sheet"}, or a YAML file with the same
                   content (see the module docstring)
-    loader_file:  loader positions (mempositions YAML)
+    loader_file:  optional measured loader positions (mempositions YAML), overriding the
+                  positions derived from the kinematic mounts
     positions:    mempositions object where the aligned positions are saved as <name>_dial
                   (default: the session's `pos`); existing positions are overwritten
     dry_run:      check everything and print the plan, move nothing
@@ -535,9 +626,9 @@ def run_sheet(stacks, loader_file, positions=None, dry_run=False, only=None, log
         if positions is None:
             raise ValueError("no position database: pass positions=<mempositions object>")
 
-    loaders, direction = read_loader_file(loader_file)
     samples, sources, log_folder = read_stacks(stacks)
-    check_samples(samples, loaders, positions)
+    check_samples(samples, positions)
+    loaders, direction = loader_table(samples, loader_file)
     if only is not None:
         unknown = [n for n in only if n not in {s.name for s in samples}]
         if unknown:
@@ -600,7 +691,8 @@ def run_sheet(stacks, loader_file, positions=None, dry_run=False, only=None, log
                                      f"{row['vzpi_step_expected']} mm"))
                 previous_by_loader[sample.loader] = dict(
                     aligned, name=sample.name, slot=sample.slot, thickness_mm=sample.thickness_mm,
-                    estimated_vzpi=_estimated_vzpi(sample, samples, loaders, direction))
+                    estimated_vzpi=_estimated_vzpi(sample, samples, loaders, direction),
+                    estimated_vxpi=sample_vxpi(sample, loaders))
 
             measure_recipe = _find_recipe(sample.measure)
             if measure_recipe is not None:

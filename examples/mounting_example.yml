@@ -1,7 +1,8 @@
 # Stack mounted in each loader, written when the samples are mounted.
 # loader number: file, or file:sheet for a file with several sheets.
 # Relative paths are relative to this file.
-# Usage: run_sheet("mounting.yml", "loaders.yaml", dry_run=True)
+# Loader number = kinematic mount (1-13).
+# Usage: run_sheet("mounting.yml", dry_run=True)
 1: stacks_template.xlsx:stack1
 2: stacks_template.xlsx:stack2
 3: stacks_template.xlsx:stack3
