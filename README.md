@@ -20,10 +20,13 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 | `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks2`, `measure`, `measureAM`) |
 | `xrr/runner.py` | Sample-sheet runner (`run_sheet`): checks a spreadsheet of samples, then aligns, saves and measures each one with the recipes it names; default recipes `default_align`, `default_measure` |
 | `xrr/column_check.py` | `check_column_height`: measures each loader's column height with two direct-beam vzpi scans (one at each end) and compares it with the sum of the thicknesses in the sheet; also gives the slot 1 interface vzpi |
+| `xrr/loader_survey.py` | `survey_loaders`: one vypi scan in the direct beam to find every mounted loader; `set_loader_vypi` writes the result to the loader file |
+| `loaders/loaders_gmt.yaml` | Default loader file: vypi, column bottom and far end of each kinematic mount (km table values until measured) |
 | `xrr/macros.py` | Complete macros over sample series (optics checks + alignment + measurement) |
 | `archive/ch7886_runs.py` | Dated, experiment-specific run scripts and non-XRR scans from ch7886 — reference only, not loaded |
 | `legacy/ch7886.py` | Original macro file, unchanged |
-| `examples/` | `stacks_template.xlsx` (one sheet per stack, generic names: copy it for a new experiment), `samples_example.csv`, mounting file and loader file for `run_sheet` |
+| `examples/` | `stacks_template.xlsx` (one sheet per stack, generic names: copy it for a new experiment), `samples_example.csv`, mounting file for `run_sheet` |
+| `doc/` | User manual: `xrr_manual.tex` (source) and `xrr_manual.pdf`; `make_figures.py` draws the figures (data figures from the ihma726 run), `build_manual.py` renders the PDF from the .tex without LaTeX (weasyprint) |
 
 ## Running mounted stacks
 
@@ -36,7 +39,7 @@ run_sheet(stacks, dry_run=True)                  # check everything, print the p
 run_sheet(stacks)                                # run
 run_sheet(stacks, only=["L02_SipSiC_18_25"])     # rerun some samples
 run_sheet("/path/mounting.yml")                  # same, with the assignment saved in a file
-run_sheet(stacks, "/path/loaders.yaml")          # with measured loader positions
+run_sheet(stacks, "/path/loaders.yaml")          # with another loader file
 check_column_height(stacks)                      # column heights against the sheets
 ```
 
@@ -50,13 +53,17 @@ check_column_height(stacks)                      # column heights against the sh
 - **Mounting** (`examples/mounting_example.yml`): `loader: file` or `loader: file:sheet`; a file with
   several sheets needs the sheet name.
 - **Loader number = kinematic mount** (1-6 first row, 7-13 second row, as `km()` in the gmt setup).
-  Positions are derived from it: vypi from the mount, vxpi from the far end of the samples
-  (+10 mm for km 1-6, -10 mm for km 7-13, loaders head to head: a sample of length L is centred at
-  ±(10 - L/2)), vzpi from the bottom of the column (`XRR_LOADER_BASE_VZPI`) and the thicknesses.
-- **Loader file** (optional, `examples/loaders_example.yaml`): measured positions overriding the
-  derived ones, one mempositions entry per loader with any of vypi, vzpi (slot 1 interface) and
-  vxpi (centre of the slot 1 sample), in user positions (vypi and vzpi user positions differ from
-  their dials on gmt). The same file can be opened in samplescope.
+- **Loader file** (default `loaders/loaders_gmt.yaml`): one mempositions entry per loader, in user
+  positions (vypi and vzpi user positions differ from their dials on gmt), independent of the
+  samples: vypi of the loader, vzpi of the bottom of the column, vxpi of the far end of the samples
+  (+10 mm for km 1-6, -10 mm for km 7-13, loaders head to head). A sample of length L is centred at
+  ±(10 - L/2); slot 1's interface is at the bottom + half its thickness, the next ones follow from
+  the thicknesses. A loader missing from the file uses the km table. The same file can be opened
+  in samplescope.
+- **Measuring vypi** (needed when many loaders are mounted: the window where the beam crosses a
+  single loader is narrow): `survey_loaders()` scans vypi across all loaders in the direct beam and
+  suggests the centre of each loader's blocked zone; `set_loader_vypi({km: vypi, ...})` writes it
+  to the loader file once and for all.
 - **Recipes**: functions named in the sheet, written in any macro file loaded in the session. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
   and `sample.previous` for narrower scans within a stack); a function whose arguments all have

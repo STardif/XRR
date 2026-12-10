@@ -18,6 +18,7 @@ _PARTS = (
     "macros",
     "runner",
     "column_check",
+    "loader_survey",
 )
 
 for _name in _PARTS:

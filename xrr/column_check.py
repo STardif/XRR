@@ -7,10 +7,9 @@ thicknesses in its sheet.
     check_column_height(stacks)                          # every mounted loader
     check_column_height(stacks, loaders=[2])             # some loaders
     check_column_height("/path/mounting.yml")
-    check_column_height(stacks, "/path/loaders.yaml")    # with measured loader positions
+    check_column_height(stacks, "/path/loaders.yaml")    # with another loader file
 
-stacks, loader file: the same as for run_sheet (loader positions from the kinematic mounts,
-optionally overridden by the loader file). The scans are made at the centre of the shortest
+stacks, loader file: the same as for run_sheet (default loader file, else the km table). The scans are made at the centre of the shortest
 sample of the column, so that the beam crosses every sample.
 
 Geometry (motor coordinates, sign-agnostic): slot 1's interface is at the loader's vzpi,
@@ -122,7 +121,7 @@ def check_column_height(stacks, loader_file=None, loaders=None, margin=0.5, npts
     Measure the height of each loader's column and compare it with the sheet.
 
     stacks:              {loader: "file[:sheet]"} or mounting YAML file, as for run_sheet
-    loader_file:         optional measured loader positions, as for run_sheet
+    loader_file:         loader positions, as for run_sheet (default XRR_DEFAULT_LOADER_FILE)
     loaders:             list of loader numbers to check (default: every mounted loader)
     margin, npts, ct:    each end is scanned over vzpi estimate +/- margin (mm)
     fast:                continuous scans with det (default) or step scans with detc
