@@ -151,3 +151,93 @@ def try_to_move_filters(manual_attenuators, max_tries=5):
             print(RED(f"EXCEPTION on try {tries}/{max_tries} : {e}"))
             sleep(.1)
     raise RuntimeError(f"could not move fil to {manual_attenuators} after {max_tries} tries")
+
+
+# Fast scans: the fdscan of the gmt setup (fscan_gmt) has no counter argument; it counts the
+# enabled counters of its own measurement group. With MG_gmt_fscan empty, the fast scans
+# recorded no det and their fits failed: check_fast_scan_counters runs before each of them.
+XRR_FAST_SCAN_MG = "MG_gmt_fscan"   # measurement group of fdscan
+XRR_FAST_SCAN_COUNTERS = ("det",)   # counters it must have enabled
+
+
+def _measurement_group(name):
+    """A measurement group by name: in the session, else from the beamline configuration."""
+    try:
+        return _session_object(name)
+    except NameError:
+        pass
+    try:
+        from bliss.config.static import get_config
+        return get_config().get(name)
+    except Exception as e:
+        raise RuntimeError(f"measurement group {name} not found ({type(e).__name__}: {e}); "
+                           f"xrr_set(XRR_FAST_SCAN_MG=...) if the fast scans use another one") from None
+
+
+def check_fast_scan_counters():
+    """
+    Before a fast scan: the measurement group of fdscan (XRR_FAST_SCAN_MG, MG_gmt_fscan) must
+    have the counters of XRR_FAST_SCAN_COUNTERS (det) enabled, since fdscan takes no counter
+    argument. RuntimeError naming what is missing and how to add it; returns the full names
+    of the enabled counters.
+    """
+    group = _measurement_group(XRR_FAST_SCAN_MG)
+    enabled, available = list(group.enabled), list(group.available)
+
+    def listed(names, counter):  # full names "controller:counter"
+        return any(name == counter or name.endswith(":" + counter) for name in names)
+
+    missing = [c for c in XRR_FAST_SCAN_COUNTERS if not listed(enabled, c)]
+    if missing:
+        fixes = [f"{XRR_FAST_SCAN_MG}.enable({c!r})" if listed(available, c)
+                 else f"{XRR_FAST_SCAN_MG}.add({c})" for c in missing]
+        raise RuntimeError(f"{XRR_FAST_SCAN_MG} has no {', '.join(missing)} enabled "
+                           f"(enabled: {enabled or 'none'}): the fast scans would not record it. "
+                           f"Fix with {', '.join(fixes)}, or use fast=False")
+    return enabled
+
+
+# Detector protection. With few attenuators (align_bg1_coarse: 0) the detector can get too
+# much flux and switch itself off: it then counts 0 until it is restarted with restartNaI.
+# The peak scans of the alignment (_peak_scan) check their counts for it.
+XRR_DETECTOR_RESTART = "restartNaI"     # session command that restarts the detector
+XRR_DETECTOR_OFF_POINTS = 3             # 0 counts at the end of a scan, at least this many...
+XRR_DETECTOR_OFF_MIN_COUNTS = 100       # ...right after a count of at least this (and half the maximum)
+XRR_DETECTOR_OFF_EXTRA_ATTENUATORS = 2  # fast scan after a restart: this many more attenuators
+                                        # (x 2.66 each: 2 -> x 7)
+XRR_MAX_ATTENUATORS = 15                # highest fil position
+
+
+def detector_switched_off(counts):
+    """
+    Why the counts of a scan show a detector that switched itself off, or None. Switched off:
+    the counts are 0 at every point, or the scan ends with XRR_DETECTOR_OFF_POINTS or more 0
+    counts right after (within 2 points) a count of at least XRR_DETECTOR_OFF_MIN_COUNTS and
+    half the maximum: a peak cut off. A tail that goes down to 0, or a few 0 counts in a weak
+    scan, is not.
+    """
+    y = [float(v) for v in counts]
+    nonzero = [i for i, v in enumerate(y) if v != 0]  # NaN counts as non-zero
+    if not nonzero:
+        return f"0 counts at all {len(y)} points" if y else None
+    first_zero = nonzero[-1] + 1
+    zeros = len(y) - first_zero
+    if zeros < XRR_DETECTOR_OFF_POINTS:
+        return None
+    top = max(v for v in y if v == v)
+    before = max(v for v in y[max(0, first_zero - 2):first_zero] if v == v) if first_zero else 0
+    if before >= max(0.5 * top, XRR_DETECTOR_OFF_MIN_COUNTS):
+        return f"{before:.0f} counts, then 0 for the last {zeros} points"
+    return None
+
+
+def restart_detector(reason):
+    """Restart the detector after it switched itself off: XRR_DETECTOR_RESTART (restartNaI)."""
+    restart = _session_object(XRR_DETECTOR_RESTART)
+    print(RED(f"detector switched off ({reason}): too much flux? restarting it with "
+              f"{XRR_DETECTOR_RESTART}()"))
+    restart()
+    try:
+        elog_print(f"XRR: detector switched off ({reason}), restarted with {XRR_DETECTOR_RESTART}()")
+    except Exception:
+        pass  # the logbook is not needed to go on

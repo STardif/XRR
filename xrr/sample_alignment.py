@@ -3,31 +3,57 @@
 import numpy as _np
 
 
-def align_bg1_coarse(bg1_position = .1, extent = .6, npts = 200, fast = True,  manual_attenuators = 7,
+def _peak_scan(motor, extent, npts, ct, fast, manual_attenuators=None):
+    """
+    Scan motor over +/- extent (npts intervals, ct s per point) for a peak; returns the counter
+    to fit. fast: fdscan with manual_attenuators, counter det; otherwise dscan with detc and
+    automatic attenuators. The attenuators are automatic again afterwards.
+    If the detector switched itself off during the scan (detector_switched_off: too much flux,
+    0 counts), it is restarted (restart_detector, restartNaI) and the scan run once more, a
+    fast scan with XRR_DETECTOR_OFF_EXTRA_ATTENUATORS more attenuators; XrrSampleFailed if it
+    switches off again.
+    """
+    counter = det if fast else detc
+    plotselect(counter)
+    attenuators = manual_attenuators
+    for attempt in (1, 2):
+        try:
+            if fast:
+                try_to_move_filters(attenuators)
+                fdscan(motor, -extent, extent, npts, ct)  # no counter argument: XRR_FAST_SCAN_MG
+            else:
+                dscan(motor, -extent, extent, npts, ct, counter)
+        finally:
+            filters.auto()
+        off = detector_switched_off(_scan_values(_last_scan(), counter))
+        if not off:
+            return counter
+        restart_detector(f"{motor.name} scan: {off}")
+        if fast:
+            attenuators = min(attenuators + XRR_DETECTOR_OFF_EXTRA_ATTENUATORS, XRR_MAX_ATTENUATORS)
+            print(ORANGE(f"{motor.name} scan again with {attenuators} attenuators"))
+        else:
+            print(ORANGE(f"{motor.name} scan again"))
+    raise XrrSampleFailed(f"{motor.name} scan: the detector switched off again ({off}) and was "
+                          f"restarted; the sample is not aligned")
+
+
+def align_bg1_coarse(bg1_position = .1, extent = .6, npts = 200, fast = True,  manual_attenuators = 0,
                      ct = .2):
     """
     coarse tune of bg1 with large slits (vg4 XRR_VG4_COARSE_MM): scan +/- extent, npts
-    intervals, ct s per point. The peak is fitted with fit_peak (Gaussian, checked;
-    half-height midpoint if the fit is rejected); XrrSampleFailed if no usable peak, and bg1
-    is then not moved. bg1 goes to the peak, whose user position is set to bg1_position.
+    intervals, ct s per point; fast: manual_attenuators (0 by default: if the detector switches
+    off, it is restarted and the scan repeated with more, see _peak_scan). The peak is fitted
+    with fit_peak (Gaussian, checked; half-height midpoint if the fit is rejected);
+    XrrSampleFailed if no usable peak, and bg1 is then not moved. bg1 goes to the peak, whose user position is set to bg1_position.
     Returns the peak position (before the user position is redefined).
     """
     print(f"Entering: align_bg1_coarse")
+    if fast:
+        check_fast_scan_counters()  # before anything moves
     xrr_plot.yscale = "linear"
     umv(vg4, XRR_VG4_COARSE_MM, bg1, bg1_position, psi, 2*bg1_position)
-    
-    if fast == True :
-        try_to_move_filters(manual_attenuators)
-        counter = det
-        try:
-            plotselect(counter)
-            fdscan(bg1, -extent, extent, npts, ct)
-        finally:
-            filters.auto()
-    else:
-        counter = detc
-        plotselect(counter)
-        dscan(bg1, -extent, extent, npts, ct)
+    counter = _peak_scan(bg1, extent, npts, ct, fast, manual_attenuators)
     position = fit_peak(bg1, counter, label="bg1 fit")["position"]
     umv(bg1, position)
     bg1.position = bg1_position
@@ -45,16 +71,15 @@ def align_bg1_fine(bg1_position = .3, extent = .05, npts = 50, ct = .2):
     print(f"Entering: align_bg1_fine")
     xrr_plot.yscale = "linear"
     umv(vg4, XRR_VG4_FINE_MM, bg1, bg1_position, psi, 2*bg1_position)
-    plotselect(detc)
-    dscan(bg1, -extent, extent, npts, ct)
-    position = fit_peak(bg1, detc, label="bg1 fit")["position"]
+    counter = _peak_scan(bg1, extent, npts, ct, fast=False)
+    position = fit_peak(bg1, counter, label="bg1 fit")["position"]
     umv(bg1, position)
     bg1.position = bg1_position
     print(f"Exiting: align_bg1_fine")
     return position
 
 
-def align_vzpi_fine(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast = True, manual_attenuators = 4,
+def align_vzpi_fine(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast = True, manual_attenuators = 2,
                      return_fit = False):
     """
     tune vzpi at bg1 = bg1_position, psi = 2 bg1_position: scan +/- extent, npts intervals
@@ -63,23 +88,13 @@ def align_vzpi_fine(bg1_position = .3, extent = .050, npts = 50, ct = .2, fast =
     return_fit: return the fit_peak dict instead of the position.
     """
     print(f"Entering: align_vzpi_fine")
+    if fast:
+        check_fast_scan_counters()  # before anything moves
     xrr_plot.yscale = "linear"
     umv(vg4, XRR_VG4_FINE_MM)
     umv(bg1, bg1_position, psi, 2*bg1_position)
-    if fast:
-        try_to_move_filters(manual_attenuators)
-        current_det = det
-        current_scan = fdscan
-    else :
-        current_det = detc
-        current_scan = dscan
-
-    plotselect(current_det)
-    try:
-        current_scan(vzpi, -extent, extent, npts, ct)
-    finally:
-        filters.auto()
-    fit = fit_peak(vzpi, current_det, label="vzpi fit")
+    counter = _peak_scan(vzpi, extent, npts, ct, fast, manual_attenuators)
+    fit = fit_peak(vzpi, counter, label="vzpi fit")
     position = fit["position"]
     umv(vzpi, position)
     print(f"Exiting: align_vzpi_fine")
@@ -169,19 +184,28 @@ def align_vypi(fast = True, manual_attenuators=14):
     Returns (centre, width), or (vypi position, None) when vypi was not moved.
     """
     edge_near, edge_far = XRR_VYPI_EDGE_WINDOW_MM
+    if fast:
+        check_fast_scan_counters()  # before anything moves
     umv(bg1,0)
     godb()
     if fast == True:
         try_to_move_filters(manual_attenuators)
-        counter, scan = det, fdscan
+        counter = det
     else :
-        counter, scan = detc, dscan
+        counter = detc
+
+    def edge_scan(start, stop):
+        if fast:
+            fdscan(vypi, start, stop, 120, .1)  # no counter argument: XRR_FAST_SCAN_MG
+        else:
+            dscan(vypi, start, stop, 120, .1, counter)
+
     plotselect(counter)
     vypi1 = vypi2 = None
     try:
-        scan(vypi, -edge_far, -edge_near, 120, .1)
+        edge_scan(-edge_far, -edge_near)
         vypi1 = fit_edge(vypi, counter, "down", label="vypi edge")["position"]
-        scan(vypi, edge_near, edge_far, 120, .1)
+        edge_scan(edge_near, edge_far)
         vypi2 = fit_edge(vypi, counter, "up", label="vypi edge")["position"]
     except XrrSampleFailed as e:
         print(RED(f"vypi edge not found: {e}"))

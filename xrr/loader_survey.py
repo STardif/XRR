@@ -88,6 +88,8 @@ def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct
     centre, half = (first + last) / 2, (last - first) / 2
     npts = int(round((last - first) / step))
     print(GREEN(f"survey: vypi {first:.2f} to {last:.2f} ({npts} points), vzpi {vzpi_position:.3f}"))
+    if fast:
+        check_fast_scan_counters()  # before anything moves
 
     try:
         umv(bg1, 0, vzpi, vzpi_position, vypi, centre)
@@ -99,9 +101,9 @@ def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct
         plotselect(counter)
         xrr_plot.yscale = "linear"
         if fast:
-            fdscan(vypi, -half, half, npts, ct)
+            fdscan(vypi, -half, half, npts, ct)  # no counter argument: XRR_FAST_SCAN_MG
         else:
-            dscan(vypi, -half, half, npts, ct)
+            dscan(vypi, -half, half, npts, ct, counter)
         scan = _last_scan()
         y_positions = _scan_values(scan, vypi)
         intensity = _scan_values(scan, counter)

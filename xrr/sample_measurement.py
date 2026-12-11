@@ -15,6 +15,12 @@ XRR_PROCESSOR_PEAK_DISTANCE = 60  # inverse FT: minimum peak distance
 # energy, tthmin and the dataset paths (det_path, mon_path) are not set here: they are kept
 # by xrr_processor in the session and printed by measure.
 
+# Counters of the XRR scans and of the direct beam scan, by name in the session: detc (the
+# processor's det_path, detcor; its inputs det and attfact are counted with it), mon4 (the
+# processor's mon_path), det (raw counts) and attn (attenuator). mon3, in the measurement
+# group, is no longer recorded: xrr_set(XRR_MEASURE_COUNTERS=(..., "mon3")) to add it.
+XRR_MEASURE_COUNTERS = ("detc", "det", "mon4", "attn")
+
 # Values used by measure when dark_current / direct_beam_amp are not given: the constants
 # above until measure_dark_current / measure_direct_beam_amp replace them. A dict, so the
 # update is seen by every function whatever namespace the session calls them from.
@@ -25,8 +31,18 @@ XRR_DARK_SHUTTERS = (2,)          # shutter 2 alone stops the beam before mon4 (
 XRR_DARK_MAX_CPS = 10000          # above this, beam reaches mon4: the dark current is not updated
 
 
-def xrr_scan_ewoks(psi_start, psi_stop, npts, count_time, 
+def measure_counters():
+    """The counters of XRR_MEASURE_COUNTERS (NameError if one is not in the session)."""
+    return [_session_object(name) for name in XRR_MEASURE_COUNTERS]
+
+
+def xrr_scan_ewoks(psi_start, psi_stop, npts, count_time,
                     bg_psi_start, bg_psi_stop, bg_npts, bg_offset, bg_count_time, *counter_args):
+    """
+    Specular and background a2scan of psi and bg1, then online processing. counter_args:
+    the counters of both scans; none given: XRR_MEASURE_COUNTERS.
+    """
+    counter_args = counter_args or measure_counters()
     xrr_plot.yscale = "log"
 
     from esrf_ontologies import technique

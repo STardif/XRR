@@ -135,7 +135,9 @@ def load_recipes(path):
 # ---------------------------------------------------------------------------
 # Templates: every parameter written out. The values are those of default_align and
 # default_measure. Copy into your own file, uncomment, rename and edit.
-#   fast=True:  continuous scans (fdscan), manual attenuators (manual_attenuators), det
+#   fast=True:  continuous scans (fdscan), manual attenuators (manual_attenuators), det;
+#               bg1 and vzpi scans: if the detector switches off (0 counts), it is restarted
+#               (restartNaI) and the scan repeated with 2 more attenuators
 #   fast=False: step scans (dscan), automatic attenuators, detc
 # Angles in degrees, distances in mm, counting times in s per point, npts = intervals.
 # ---------------------------------------------------------------------------
@@ -148,10 +150,10 @@ def load_recipes(path):
 #     align_bg1_coarse(bg1_position=.1,
 #                      extent=1 if sample.first_in_loader else .5,   # scan +/- extent
 #                      npts=200 if sample.first_in_loader else 100,
-#                      ct=.2, fast=fast, manual_attenuators=7)
+#                      ct=.2, fast=fast, manual_attenuators=0)
 #     # 2. height: vzpi scan at bg1 = bg1_position, Gaussian fit (fit_peak), vzpi moved there
 #     align_vzpi_fine(bg1_position=.3, extent=.3, npts=100, ct=.1,
-#                     fast=fast, manual_attenuators=4)
+#                     fast=fast, manual_attenuators=2)
 #     # 3. fine bg1 (always a step scan with detc)
 #     align_bg1_fine(bg1_position=.3, extent=.05, npts=50, ct=.2)
 #     # 4. vxpi: vzpi scans at bg1_low and bg1_high (may be on the same side of 0),

@@ -62,7 +62,7 @@ shows the far end of the bottom of the column), an entry may give any of the thr
       L01:
         profile: loader
         motlist: [vypi, vzpi, vxpi]
-        motpos: [23.65, 74.9, 10.0]      # loader, bottom of the column, far end of the samples
+        motpos: [23.65, 74.7, 10.0]      # loader, bottom of the column, far end of the samples
         date: 10/12/2026 10:50:00
     vzpi_direction: -1                   # optional: sign of the vzpi step from slot n to n+1
 
@@ -102,8 +102,9 @@ XRR_POSITION_PROFILE = "xyz_bg1_the"   # mempositions profile used by save_xrr_p
 # Loader geometry (see the module docstring and gmt.km)
 XRR_KM_NUMBERS = range(1, 14)          # kinematic mounts 1-6 (first row) and 7-13 (second row)
 XRR_KM_VXPI_FAR_END_MM = 10.0          # far end of the samples: +10 (km 1-6) or -10 (km 7-13)
-XRR_LOADER_BASE_VZPI = 74.9            # user vzpi of the bottom of the column (slot 1 side), just below
-                                       # the end of the vzpi travel (75; limit 75.2 after refcage); ihma726, ihma802: 74.88-74.98
+XRR_LOADER_BASE_VZPI = 74.7            # user vzpi of the bottom of the column (slot 1 side), below the
+                                       # end of the vzpi travel (75; limit 75.2 after refcage); since Dec 2026
+                                       # (ihma726, ihma802 measured 74.88-74.98)
                                        # whatever the loader: refine with check_column_height
 XRR_VZPI_DIRECTION = -1                # vzpi step from slot n to n+1
 XRR_DEFAULT_LOADER_FILE = _os.path.join(globals().get("_HERE", "."), "loaders", "loaders_gmt.yaml")
@@ -673,9 +674,13 @@ def _call_recipe(recipe, sample):
     return recipe()
 
 
-def check_samples(samples, positions=None):
+def check_samples(samples, positions=None, session=True):
     """
     Check every stack before anything moves. Raises ValueError listing every problem.
+    session: also check what the recipes of the sheets need in the session. A sample with an
+    align recipe: the measurement group of the fast scans (check_fast_scan_counters, the
+    default of the alignment) and the detector restart (XRR_DETECTOR_RESTART); with a measure
+    recipe: the counters of XRR_MEASURE_COUNTERS.
     """
     errors = []
     names = {}
@@ -712,6 +717,22 @@ def check_samples(samples, positions=None):
             errors.append(f"loader {loader} ({stack[0].source}): slots must be 1 to {len(slots)} "
                           f"with no gap or repeat, found {slots} (keep a row with align and "
                           f"measure 'none' for a sample not to measure)")
+
+    if session and any(s.align != XRR_NO_RECIPE for s in samples):
+        try:
+            check_fast_scan_counters()
+        except RuntimeError as e:
+            errors.append(str(e))
+        try:
+            _session_object(XRR_DETECTOR_RESTART)
+        except NameError as e:
+            errors.append(f"{e}: it restarts the detector when it switches off "
+                          f"(XRR_DETECTOR_RESTART)")
+    if session and any(s.measure != XRR_NO_RECIPE for s in samples):
+        try:
+            measure_counters()
+        except NameError as e:
+            errors.append(f"XRR_MEASURE_COUNTERS {XRR_MEASURE_COUNTERS}: {e}")
 
     if positions is not None:
         profiles = getattr(positions, "_profile", None)

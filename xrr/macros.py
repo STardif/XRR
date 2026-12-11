@@ -32,7 +32,7 @@ def acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suf
 
         if check_only:
             umv(bg1, .1, psi, .2)
-            dscan(bg1, -.1, .1, 40, .1)
+            dscan(bg1, -.1, .1, 40, .1, detc)
             print(GREEN(f"got to {sampleName}"))
             continue
 
@@ -110,7 +110,7 @@ def check_diff():
         goto_xrr_position(_session_object("nanochannels_pos"), sampleName)
         umv(bg1,.1,psi,.2)
         newdataset(sampleName)
-        dscan(bg1, -.1, .1, 50, .2)
+        dscan(bg1, -.1, .1, 50, .2, detc)
 
 
 def vypi_scan(vypi_start, vypi_end):

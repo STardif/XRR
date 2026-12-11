@@ -133,7 +133,7 @@ File & Content \\
 The macros use the following objects of the \texttt{gmt} session: the motors \texttt{vxpi},
 \texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{psi}, \texttt{the}, \texttt{vg4}; the
 counters \texttt{det} (raw) and \texttt{detc} (dead-time corrected); the attenuators
-\texttt{filters} and \texttt{fil}; the monitor \texttt{mon4}; the processing object
+\texttt{filters} and \texttt{fil} and their counter \texttt{attn}; the monitor \texttt{mon4}; the processing object
 \texttt{xrr\_processor}; the position database \texttt{pos} (mempositions); Flint; the BLISS
 commands (\texttt{umv}, \texttt{dscan}, \texttt{a2scan}, \texttt{sct}, \texttt{cen},
 \texttt{newsample}, \texttt{newdataset}, \texttt{elog\_print}) and the commands of the gmt
@@ -398,14 +398,15 @@ _mposbase:
   L01:
     profile: loader
     motlist: [vypi, vzpi, vxpi]
-    motpos: [23.65, 74.9, 10.0]      # vypi of the loader, bottom of the column, far end
+    motpos: [23.65, 74.7, 10.0]      # vypi of the loader, bottom of the column, far end
     date: 10/12/2026 17:53:39
   ...
 vzpi_direction: -1                   # vzpi step from slot n to n+1
 \end{lstlisting}
 
-Its initial values come from the km table (vypi) and from the 2025 and 2026 runs (bottom of
-the column at vzpi 74.9, just below the vzpi travel limit of 75). Values are matched to the motors by name, not by order. An entry may give
+Its initial values come from the km table (vypi) and the bottom of the column at vzpi 74.7
+(since December 2026; 74.88--74.98 measured in 2025 and February 2026), below the vzpi
+travel limit of 75. Values are matched to the motors by name, not by order. An entry may give
 only some of the motors; a loader missing from the file, or a motor missing from an entry,
 takes the km table value. \texttt{run\_sheet} and \texttt{check\_column\_height} use the
 default file unless another one is given as second argument:
@@ -499,7 +500,7 @@ direct beam, with the sum of the thicknesses of its sheet. With bg1 at 0, at the
 the shortest sample of the column, vzpi is scanned over $\pm$\texttt{margin} around each end
 of the column: the beam is blocked inside the column and free outside. Each end is where the
 intensity crosses half way between the two levels; an end is refused when the contrast is
-below 0.5 or when the free beam is not on the outside. The bottom of the column (74.9) lies
+below 0.5 or when the free beam is not on the outside. The bottom of the column (74.7) lies
 near the end of the vzpi travel (\texttt{vzpi.limits}, 75.2 after \texttt{refcage}): a scan
 window that would pass a limit is shifted inside it, 0.02~mm away
 (\texttt{XRR\_COLUMN\_LIMIT\_GAP\_MM}), with the same width, e.g.\ 74.18 to 75.18 for the
@@ -633,6 +634,35 @@ Every alignment scan exists in two forms, chosen with \texttt{fast}:
      attenuators, dead-time corrected counter \texttt{detc}.
 \end{description}
 
+Every step scan names its counters as its last arguments, e.g.
+\texttt{dscan(vzpi, -extent, extent, npts, ct, counter)} with \texttt{counter = detc}: the
+alignment scans count the counter they fit (BLISS adds the inputs of \texttt{detc},
+\texttt{det} and \texttt{attfact}), not the whole measurement group. The \texttt{fdscan} of
+the gmt setup has no counter argument (its sixth argument is the title): the fast scans
+count the enabled counters of their measurement group, \texttt{MG\_gmt\_fscan}
+(\texttt{XRR\_FAST\_SCAN\_MG}). When that group was empty, the fast scans recorded no
+\texttt{det} and every fit failed. Every function that runs fast scans therefore first calls
+\texttt{check\_fast\_scan\_counters()}, before anything moves: it raises an error if
+\texttt{det} (\texttt{XRR\_FAST\_SCAN\_COUNTERS}) is not enabled in the group, e.g.
+``MG\_gmt\_fscan has no det enabled (enabled: none) \ldots{} Fix with
+MG\_gmt\_fscan.add(det), or use fast=False''. The dry run of \texttt{run\_sheet} (when a
+sample is aligned) and \texttt{check\_column\_height} (with \texttt{fast=True}) make the
+same check.
+
+\textbf{Detector switched off.} With few attenuators (none for the coarse bg1 scan) the
+detector can get too much flux and switch itself off: it then counts 0 until it is restarted
+with \texttt{restartNaI}. After each bg1 and vzpi peak scan of the alignment,
+\texttt{detector\_switched\_off} looks for it: the counts are 0 at every point, or end with
+at least 3 zeros (\texttt{XRR\_DETECTOR\_OFF\_POINTS}) right after a count of at least 100
+(\texttt{XRR\_DETECTOR\_OFF\_MIN\_COUNTS}) and half the maximum, i.e.\ a peak cut off. A tail
+going down to 0 is not taken for it: of the 553 scans of the 2025--2026 archive, only two
+were flagged, both with 0 counts everywhere. The detector is then restarted
+(\texttt{restart\_detector}, which calls \texttt{XRR\_DETECTOR\_RESTART} and notes it in the
+logbook) and the scan run once more, a fast scan with 2 more attenuators
+(\texttt{XRR\_DETECTOR\_OFF\_EXTRA\_ATTENUATORS}, $\times$7: each attenuator divides by 2.66).
+If the detector switches off again, it is restarted and the sample fails. The dry run of
+\texttt{run\_sheet} checks that \texttt{restartNaI} exists in the session.
+
 The attenuators are moved with \texttt{try\_to\_move\_filters(n)}, which retries a few times
 (the move fails at random) and raises an error rather than scanning with the wrong
 attenuation.
@@ -648,11 +678,13 @@ align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
 \begin{enumerate}
 \item \textbf{Coarse bg1} (\texttt{align\_bg1\_coarse}): vg4 at 0.6, bg1 =
       \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} in
-      \texttt{coarse\_npts} intervals (0.2~s); the peak is fitted with \texttt{fit\_peak}
+      \texttt{coarse\_npts} intervals (0.2~s), no attenuator in the fast scan; the peak is
+      fitted with \texttt{fit\_peak}
       (section~\ref{sec:fits}), bg1 goes to its centre, whose user position is then set to
       \texttt{coarse\_bg1}. If no usable peak is found, bg1 does not move and the sample fails.
 \item \textbf{Height} (\texttt{align\_vzpi\_fine}): vg4 at 0.05, bg1 =
-      \texttt{bg1\_position}, psi = 2 bg1, vzpi scanned over $\pm$\texttt{vzpi\_extent};
+      \texttt{bg1\_position}, psi = 2 bg1, vzpi scanned over $\pm$\texttt{vzpi\_extent}
+      (2 attenuators in the fast scan);
       the peak is fitted with \texttt{fit\_peak} (section~\ref{sec:fits}) and vzpi goes to
       its centre. If no usable peak is found, vzpi does not move and the sample fails.
 \item \textbf{Fine bg1} (\texttt{align\_bg1\_fine}): vg4 0.05, step scan of bg1 over
@@ -850,6 +882,13 @@ A processing parameter left to \texttt{None} takes the value of its constant
 \item the \textbf{on-line processing} \texttt{xrr\_processor.run\_processing}.
 \end{enumerate}
 
+Both scans, and the direct beam scan, count \texttt{XRR\_MEASURE\_COUNTERS}:
+\texttt{detc} (the processor's \texttt{det\_path}), \texttt{mon4} (its \texttt{mon\_path}),
+\texttt{det} and \texttt{attn}; \texttt{attfact} comes with \texttt{detc}. \texttt{mon3},
+in the measurement group, is no longer recorded; add it with
+\texttt{xrr\_set(XRR\_MEASURE\_COUNTERS=("detc", "det", "mon4", "attn", "mon3"))}. The dry run
+refuses the stacks if one of these names is not in the session.
+
 The XRR technique metadata are attached to the scans and to the dataset (ICAT). If
 \texttt{direct\_beam} is set, \texttt{transmission\_direct\_beam(count\_time)} runs first,
 with the count time of the measurement. The
@@ -980,9 +1019,9 @@ def custom_align(sample):
     align_bg1_coarse(bg1_position=.1,
                      extent=1 if sample.first_in_loader else .5,
                      npts=200 if sample.first_in_loader else 100,
-                     ct=.2, fast=fast, manual_attenuators=7)
+                     ct=.2, fast=fast, manual_attenuators=0)
     align_vzpi_fine(bg1_position=.3, extent=.3, npts=100, ct=.1,
-                    fast=fast, manual_attenuators=4)
+                    fast=fast, manual_attenuators=2)
     align_bg1_fine(bg1_position=.3, extent=.05, npts=50, ct=.2)
     vxpi_tries, vxpi_offset = align_vxpi_converge(
         tolerance=.25, max_tries=3,
@@ -1075,6 +1114,10 @@ The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse}
 \item[godb()] attenuators to 15 in manual mode, psi to 0, attenuators back to automatic.
 \item[try\_to\_move\_filters(n, max\_tries=5)] attenuators to manual mode at \texttt{n}, with
      retries.
+\item[check\_fast\_scan\_counters()] the enabled counters of \texttt{MG\_gmt\_fscan}, or an
+     error if \texttt{det} is not among them (section~\ref{sec:alignment}).
+\item[detector\_switched\_off(counts), restart\_detector(reason)] the detector check of the
+     peak scans and its restart (section~\ref{sec:alignment}).
 \item[tunemir()] scan of the mirror (\texttt{ma2}) on \texttt{mon4} and move to its centre.
 \item[monochromator\_check()] scan of \texttt{x2p} with the feedback off (back on also
      after an error or Ctrl-C), then 20~s of stabilisation.
@@ -1126,6 +1169,11 @@ Name & Value & Meaning \\
 \texttt{XRR\_VG4\_FINE\_MM} & 0.05 & vg4 for the fine and direct beam scans \\
 \texttt{XRR\_VG4\_COARSE\_MM} & 0.6 & vg4 for the coarse bg1 scan \\
 \texttt{XRR\_FIL\_DIRECT\_BEAM} & 15 & attenuators before going to the direct beam \\
+\texttt{XRR\_FAST\_SCAN\_MG} & MG\_gmt\_fscan & measurement group of the fast scans (\texttt{fdscan}) \\
+\texttt{XRR\_FAST\_SCAN\_COUNTERS} & (det,) & counters it must have enabled \\
+\texttt{XRR\_DETECTOR\_RESTART} & restartNaI & command that restarts the detector \\
+\texttt{XRR\_DETECTOR\_OFF\_POINTS}, \texttt{\_MIN\_COUNTS} & 3, 100 & detector switched off: zeros at the end, count before \\
+\texttt{XRR\_DETECTOR\_OFF\_EXTRA\_ATTENUATORS} & 2 & attenuators added to a fast scan after a restart \\
 \texttt{XRR\_COLUMN\_TOLERANCE\_MM} & 0.1 & column height difference flagged \\
 \texttt{XRR\_COLUMN\_LIMIT\_GAP\_MM} & 0.02 & closest approach of a column scan to a vzpi limit \\
 \texttt{XRR\_DEFAULT\_LENGTH\_MM} & 4 & sample length when the sheet gives none \\
@@ -1136,11 +1184,12 @@ Name & Value & Meaning \\
 \texttt{XRR\_DARK\_COUNT\_TIME} & 10 & s, mon4 count of \texttt{measure\_dark\_current} \\
 \texttt{XRR\_DARK\_SHUTTERS} & (2,) & shutters closed for the dark current \\
 \texttt{XRR\_DARK\_MAX\_CPS} & 10000 & dark rate above which it is not used \\
+\texttt{XRR\_MEASURE\_COUNTERS} & detc, det, mon4, attn & counters of the XRR and direct beam scans \\
 \texttt{XRR\_PROCESSOR\_ZRANGE}, \texttt{\_QMAX}, \texttt{\_PEAK\_DISTANCE} & 100, 1, 60 & analysis parameters \\
 \texttt{XRR\_THICKNESS\_RANGE\_MM} & (0.2, 5) & accepted thicknesses \\
 \texttt{XRR\_KM\_NUMBERS} & 1--13 & loader (kinematic mount) numbers \\
 \texttt{XRR\_KM\_VXPI\_FAR\_END\_MM} & 10 & far end of the samples ($\pm$) \\
-\texttt{XRR\_LOADER\_BASE\_VZPI} & 74.9 & bottom of the column when the loader file gives none \\
+\texttt{XRR\_LOADER\_BASE\_VZPI} & 74.7 & bottom of the column when the loader file gives none \\
 \texttt{XRR\_VZPI\_DIRECTION} & $-1$ & vzpi step from slot n to n+1 \\
 \texttt{XRR\_DEFAULT\_LOADER\_FILE} & & \texttt{loaders/loaders\_gmt.yaml} \\
 \texttt{XRR\_POSITION\_PROFILE} & & \texttt{xyz\_bg1\_the} \\
@@ -1205,6 +1254,12 @@ Name & Value & Meaning \\
      (\texttt{align\_vxpi\_converge(tolerance=...)} in a recipe).
 \item[``could not move fil''] the attenuators did not move after several tries; the sample is
      failed and the run goes on.
+\item[``detector switched off''] printed in red with the counts that showed it; the detector
+     was restarted with \texttt{restartNaI} and the scan repeated with more attenuators. If
+     it happens on every sample, raise \texttt{manual\_attenuators} in the recipe.
+\item[``MG\_gmt\_fscan has no det enabled''] the fast scans would record nothing: add the
+     counter with \texttt{MG\_gmt\_fscan.add(det)} (or \texttt{.enable('det')} if it is listed
+     as disabled), or run with \texttt{fast=False}.
 \item[vzpi step printed in orange] the aligned height differs from the expected step: check
      the thicknesses, or whether a sample is missing or tilted.
 \item[the first sample of a loader is not found] check vypi (survey) and the bottom of the
@@ -1222,7 +1277,7 @@ The runner, the column check and the survey have been written and checked for sy
 \item a dry run reads the real sheets (pandas in the session; \texttt{.xlsx} without
       openpyxl);
 \item the conversion of the km table to vypi user positions (sign and offset of vypi);
-\item the bottom of the column (vzpi 74.9) with \texttt{check\_column\_height};
+\item the bottom of the column (vzpi 74.7) with \texttt{check\_column\_height};
 \item the channel names of the motors after a continuous scan, and the attenuation 14 for
       the direct beam scans;
 \item the vypi survey on a few loaders before relying on its suggestions.
@@ -1261,7 +1316,8 @@ numbers:
       0.775~mm), confirming the vzpi direction $-1$;
 \item bottom of the column: vzpi 74.90 for the Axel loader (Axel\_01, at 72.57, sat in slot 2:
       the bottom sample was not measured) and 74.98 for the FR\_SiN loader; in February 2026,
-      74.91 (km 2) and 74.88 (km 4). The default 74.9 lies just below the vzpi travel limit (75);
+      74.91 (km 2) and 74.88 (km 4). The default, 74.7 since December 2026, lies below the vzpi
+      travel limit (75);
 \item bg1 dial between neighbours: usually below 0.07$^\circ$, once 0.35$^\circ$;
 \item vxpi between neighbours: up to about 0.6~mm; aligned vxpi 7.7 to 8.3 for 4~mm samples
       in the first row (expected 8.0);

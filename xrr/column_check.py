@@ -18,7 +18,7 @@ the next slots follow in the direction vzpi_direction. The column then spans
     end B (last slot)    = end A + direction * sum of the thicknesses
 At each end, vzpi is scanned over +/- margin with bg1 at 0: the beam is blocked inside the
 column and passes outside it. The end is where the intensity crosses half way between the
-blocked and the free levels. The bottom of the column (74.9) is close to the end of the vzpi
+blocked and the free levels. The bottom of the column (74.7) is close to the end of the vzpi
 travel (75; software limit 75.2 after refcage): a window that would pass a limit of vzpi (vzpi.limits) is
 shifted inside it, XRR_COLUMN_LIMIT_GAP_MM away, keeping its width.
 
@@ -98,12 +98,12 @@ def _scan_column_end(estimate, outside_sign, margin, npts, ct, fast):
                      f"{low:.3f} to {high:.3f} (estimate {estimate:.3f})"))
     centre, half_width = (low + high) / 2, (high - low) / 2
     umv(vzpi, centre)
+    counter = det if fast else detc
     if fast:
-        fdscan(vzpi, -half_width, half_width, npts, ct)
-        counter = det
+        check_fast_scan_counters()
+        fdscan(vzpi, -half_width, half_width, npts, ct)  # no counter argument: XRR_FAST_SCAN_MG
     else:
-        dscan(vzpi, -half_width, half_width, npts, ct)
-        counter = detc
+        dscan(vzpi, -half_width, half_width, npts, ct, counter)
     scan = _last_scan()
     z = _scan_values(scan, vzpi)
     y = _scan_values(scan, counter)
@@ -130,7 +130,9 @@ def check_column_height(stacks, loader_file=None, loaders=None, margin=0.5, npts
     tolerance = XRR_COLUMN_TOLERANCE_MM if tolerance is None else tolerance
     vg4_gap = XRR_VG4_FINE_MM if vg4_gap is None else vg4_gap
     samples, sources, _ = read_stacks(stacks)
-    check_samples(samples)  # same checks as run_sheet (slots 1..N, no gap)
+    check_samples(samples, session=False)  # as run_sheet (slots 1..N, no gap)
+    if fast:
+        check_fast_scan_counters()  # before anything moves
     tables, direction = loader_table(samples, loader_file)
     mounted = sorted(sources)
     loaders = mounted if loaders is None else list(loaders)

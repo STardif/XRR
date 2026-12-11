@@ -67,8 +67,10 @@ saves the positions in `pos` and writes the log next to the sheet.
     along the beam (vxpi)".
   - `go` is not in the "Replace" list: it stays the session's.
 - [ ] **1.3** `xrr_set()` lists the constants with their values, among them
-  `XRR_VXPI_TOLERANCE_MM = 0.25`, `XRR_DEFAULT_ALIGN = 'default_align'` and
-  `XRR_DEFAULT_MEASURE = 'default_measure'`.
+  `XRR_VXPI_TOLERANCE_MM = 0.25`, `XRR_DEFAULT_ALIGN = 'default_align'`,
+  `XRR_DEFAULT_MEASURE = 'default_measure'` and
+  `XRR_MEASURE_COUNTERS = ('detc', 'det', 'mon4', 'attn')`. `measure_counters()` returns
+  these four counters, with no NameError.
 - [ ] **1.4** `xrr_set(XRR_VXPI_TOLERANCE_MM=0.3)` prints `XRR_VXPI_TOLERANCE_MM: 0.25 -> 0.3`,
   and `XRR_VXPI_TOLERANCE_MM` typed at the prompt gives 0.3. Put it back with
   `xrr_set(XRR_VXPI_TOLERANCE_MM=0.25)`.
@@ -78,6 +80,15 @@ saves the positions in `pos` and writes the log next to the sheet.
   `loaded .../tests/beamline/test_recipes.py: measure_short, test_fail, test_measure, test_measure_fit, test_measure_scan, test_show`,
   with no orange message.
 - [ ] **1.7** `XRR_CALIBRATION` gives `{'dark_current': 2000, 'direct_beam_amp': 64351}`.
+- [ ] **1.8 Measurement group of the fast scans.** `MG_gmt_fscan` at the prompt lists `det`
+  as enabled, and `check_fast_scan_counters()` returns the enabled counters, with the full
+  name of `det` among them (for example `p201_gmt:det`). If it raises "MG_gmt_fscan has no det
+  enabled", the fast scans would record nothing (every fit of sections 5 and 8 would fail):
+  run the fix it prints, for example `MG_gmt_fscan.add(det)`, then 1.8 again.
+- [ ] **1.9 (optional) Detector restart.** `XRR_DETECTOR_RESTART` is `'restartNaI'`. If
+  restarting the detector while it works is harmless, `restart_detector("test")` prints a red
+  "detector switched off (test): ... restarting it with restartNaI()" line, restarts the
+  detector and writes a line in the logbook; `sct(1, det)` counts again afterwards.
 
 ## 2. Sheets and plans (no motion)
 
@@ -91,14 +102,14 @@ saves the positions in `pos` and writes the log next to the sheet.
     18 samples, column 23.400 mm, vypi ... (loader file)", then one row per sample, from
     `L01_sampleA` (slot 1) to `L01_sampleR` (slot 18), each with
     `default_align / default_measure`.
-  - `vzpi est` of slot 1 is 74.9 − t/2, where t is the thickness of slot 1:
+  - `vzpi est` of slot 1 is 74.7 − t/2, where t is the thickness of slot 1:
 
     | Stack | Slot 1 vzpi est | Step from slot to slot |
     |---|---|---|
-    | stack1 | 74.250 | −1.3 |
-    | stack2 | 74.325 | −1.15 |
-    | stack3 | 74.400 | −1.0 |
-    | stack4 | 74.125 | −1.55 |
+    | stack1 | 74.050 | −1.3 |
+    | stack2 | 74.125 | −1.15 |
+    | stack3 | 74.200 | −1.0 |
+    | stack4 | 73.925 | −1.55 |
   - `vxpi est` is 8.000 for km 1-6 and −8.000 for km 7-13 (4 mm samples).
   - An orange "loader file: loader(s) [...] not mounted, ignored" line is normal: the loader
     file lists all 13 km.
@@ -168,8 +179,12 @@ saves the positions in `pos` and writes the log next to the sheet.
 
 - [ ] **5.1 Coarse bg1, continuous scan.**
   `p = align_bg1_coarse(bg1_position=.1, extent=1, npts=200)`
-  - The fdscan of ±1° uses `det` with manual attenuators, then the attenuators go back to
-    automatic.
+  - The fdscan of ±1° uses `det` with no attenuator (`manual_attenuators=0`, the new
+    default), then the attenuators go back to automatic.
+  - If the detector switches itself off (0 counts from some point on, or everywhere): a red
+    line "detector switched off (bg1 scan: ...)", `restartNaI` runs, an orange line "bg1 scan
+    again with 2 attenuators", and the second scan is fitted. Write down the red line. If it
+    happens every time, 0 is too few attenuators for this sample.
   - Check the peak line and the fit curve in Flint.
   - Afterwards, `bg1.position` is 0.1.
   - Optional comparison: `cen(det)` should be within about 0.03° of `p`. `cen` may raise an
@@ -177,6 +192,12 @@ saves the positions in `pos` and writes the log next to the sheet.
 - [ ] **5.2 Coarse bg1, step scan.**
   `align_bg1_coarse(bg1_position=.1, extent=1, npts=200, fast=False)` (about 2.5 min, with
   `detc`). Since bg1 was set in 5.1, the peak should now be within about 0.01° of 0.1.
+  - **Counters.** The step scans now name their counter (`dscan(..., detc)`) instead of
+    counting the whole measurement group. The scan columns should be bg1, `det`, `attfact`,
+    `detcor` and the timers, without `mon3`, `mon4` or `attn`.
+  - **The automatic attenuators still work** with these counters: `attfact` changes near
+    the peak, and `detcor` has no step where it changes. If not, stop and report: the step
+    scans would then need `attn` too.
 - [ ] **5.3 Height.**
   `align_vzpi_fine(bg1_position=.3, extent=.3, npts=100, ct=.1)`: the vzpi peak line and its
   fit curve appear, and vzpi moves to the peak. Then the same with `fast=False`: the new peak
@@ -235,7 +256,9 @@ saves the positions in `pos` and writes the log next to the sheet.
 `newdataset("test_measurement")`.
 
 - [ ] **6.1 Direct beam amplitude.** `measure_direct_beam_amp(update=False)` runs the direct
-  beam scan through the sample (godb, bg1 0, psi ±0.02 in 50 intervals, `detc`).
+  beam scan through the sample (godb, bg1 0, psi ±0.02 in 50 intervals).
+  - Its columns are psi, `detcor`, `det`, `attfact`, `mon4`, `attn` and the timers
+    (`XRR_MEASURE_COUNTERS`).
   - It prints a "direct beam" fit line with method `flat top`, then
     "direct beam: top T, at psi = 0 Z, max M".
   - There is no orange "differs from the top by more than 10%" line.
@@ -245,8 +268,11 @@ saves the positions in `pos` and writes the log next to the sheet.
     `xrr_processor (from the session): energy ..., tthmin ..., det_path ..., mon_path ...`.
     Write down these four values.
   - It then runs a specular a2scan of 51 points (psi −0.2 to 4.2, bg1 = psi/2) and a
-    background scan of 51 points (bg1 + 0.05).
-  - The online processing runs and gives its result, as after a usual `measure`.
+    background scan of 51 points (bg1 + 0.05), with the columns of 6.1.
+  - The online processing runs and gives its result, as after a usual `measure`. It reads
+    `det_path` and `mon_path` from these scans: if it fails because one of them is missing
+    (for example `mon3`), add that counter with
+    `xrr_set(XRR_MEASURE_COUNTERS=("detc", "det", "mon4", "attn", "mon3"))` and run 6.2 again.
 - [ ] **6.3 Amplitude fitted on the sample.** `measure_short(direct_beam_amp="fit")`.
   - The direct beam scan is fitted (printed), and no second direct beam scan is made.
   - The processing uses that amplitude, so the reflectivity plateau before the critical angle
@@ -328,8 +354,9 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
     "column end near the vzpi limits ..., scanning vzpi ... to ..." line.
   - It then prints "loader 1: measured M mm, expected 23.400 mm, difference ...", in green
     if within 0.1 mm.
-  - It also prints "slot 1 interface at vzpi ... (estimate 74.2500, offset ...)". The offset
-    corrects the column bottom of that loader: measured bottoms were 74.88-74.98 in 2025-2026.
+  - It also prints "slot 1 interface at vzpi ... (estimate 74.0500, offset ...)". The offset
+    corrects the column bottom of that loader (74.7 in the loader file; measured bottoms were
+    74.88-74.98 in 2025 and February 2026).
 - [ ] **8.2 Loader survey.**
   `r = survey_loaders(kms=list(MOUNT), log="/tmp/xrr_test_survey.csv")` runs one continuous
   vypi scan over the whole range, about 2000 points and 4 min, 0.5 mm above the column bottom.
@@ -368,9 +395,12 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
 - Each step: OK, or what was printed.
 - In particular:
   - the "Replace [...]" list (1.1);
+  - what `check_fast_scan_counters()` returned (1.8);
+  - every "detector switched off" line, with the step and the sample;
   - the sheet-reading error, if any (2.1);
   - the dark current (3.1);
   - the peak lines of 5.1-5.4, with `cen` if it was compared;
+  - the scan columns of 5.2 and 6.2, and whether the attenuators changed in 5.2;
   - the vxpi blocks of 5.5-5.7;
   - the amplitude T (6.1) and the four `xrr_processor` values (6.2);
   - every orange or red line.
