@@ -42,6 +42,7 @@ The names are kept on purpose: the XRR versions are meant to become the standard
 | `archive/ch7886_runs.py` | Dated, experiment-specific run scripts and non-XRR scans from ch7886 — reference only, not loaded |
 | `legacy/ch7886.py` | Original macro file, unchanged |
 | `examples/` | `stacks_template.xlsx` (one sheet per stack, generic names: copy it for a new experiment), `samples_example.csv`, mounting file for `run_sheet` |
+| `tests/beamline/` | Tests to run by hand on the beamline (`README.md`), with short recipes (`test_recipes.py`, 50-interval measurements) and a recipe sheet for the anonymized stack4 (`stack4_recipes.csv`) |
 | `doc/` | User manual: `xrr_manual.tex` (source) and `xrr_manual.pdf`; `make_figures.py` draws the figures (data figures from the ihma726 run), `build_manual.py` renders the PDF from the .tex without LaTeX (weasyprint) |
 
 ## Running mounted stacks

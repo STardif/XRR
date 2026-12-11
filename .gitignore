@@ -12,3 +12,6 @@ temp/
 # Real sample sheets used as examples: keep local; only the generic template is tracked
 examples/*.xlsx
 !examples/stacks_template.xlsx
+
+# Run logs written next to the sheets (run_sheet default)
+xrr_run_*.csv

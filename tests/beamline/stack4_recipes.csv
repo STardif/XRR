@@ -1,0 +1,6 @@
+slot,name,thickness_mm,length_mm,align,measure,comment
+1 is bottom-most,string,total thickness,default is 4 mm,"default is ""default_align""","default is ""default_measure""",
+1,sampleA,1.55,,,test_measure,aligned and measured (short)
+2,sampleB,1.55,,test_fail,none,fails on purpose: logged as failed; sampleC starts from sampleA
+3,sampleC,1.55,,,test_measure_fit,direct_beam_amp measured on the sample
+4,sampleD,1.55,,test_show,none,no alignment: prints what the runner passes; position saved as found
