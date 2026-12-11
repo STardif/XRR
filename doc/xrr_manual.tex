@@ -189,7 +189,9 @@ $\mathrm{vzpi_{user}} = \mathrm{vzpi_{dial}} + 37.5$.
 
 The macros move and compare \emph{user} positions, and the loader file holds user
 positions. The aligned position of each sample is saved as \emph{dial} positions (name
-ending in \texttt{\_dial}), so that it does not depend on the offsets.
+ending in \texttt{\_dial}), so that it does not depend on the offsets. Its user vypi, vzpi
+and vxpi are also written to a database of their own, for samplescope
+(section~\ref{sec:samplescope}).
 
 The user position of \texttt{bg1} is redefined at each alignment: 0 is the horizontal of
 the current sample. Only its dial can be compared between samples.
@@ -462,12 +464,39 @@ back.
 \texttt{XRR\_DEFAULT\_LOADER\_FILE}) with the new vypi and keeps the other values. The
 default file is part of the repository: commit it once it holds measured values.
 
-\subsection{Looking at the loaders with samplescope}
+\subsection{Looking at the loaders and the aligned samples with samplescope}
+\label{sec:samplescope}
 
-The loader file can be opened in samplescope (on gmt: x = vypi, y = vzpi, z = vxpi); it
-then shows the far end of the bottom of each column. Until samplescope uses the session's
-motor names (a fix has been requested), positions saved \emph{from} samplescope are written
-with other motor names and are refused by the macros.
+samplescope shows and moves \emph{user} positions, and matches the saved positions to its
+motors by name (on gmt: x = vypi, y = vzpi; vxpi is used only if it is given as z). Positions
+saved from samplescope on gmt are written with these names.
+
+\textbf{Loaders.} The loader file can be opened with ``Select Positions File''; samplescope
+then shows the far end of the bottom of each column.
+
+\textbf{Aligned samples.} \texttt{run\_sheet} writes the user vypi, vzpi and vxpi of each
+aligned sample into a database named after the position object of the run:
+\texttt{pos\_aligned} for \texttt{pos}, \texttt{tpos\_aligned} for \texttt{tpos}. Test runs
+thus stay apart from the real ones, and nothing more is written to the position database. Open it
+with ``Select Database''; each sample appears under its BLISS name (\texttt{L01\_sampleA}).
+Only vypi, vzpi and vxpi are kept: their offsets are fixed, while the bg1 user position is
+redefined for each sample. To go back to an aligned sample with bg1 and the, use
+\texttt{goto\_xrr\_position}.
+
+\begin{lstlisting}
+update_aligned_positions(positions=None, names=None)
+\end{lstlisting}
+
+It rewrites the aligned database from the dials saved in \texttt{positions} (default
+\texttt{pos}), converted with the current offsets, and keeps their alignment dates.
+\texttt{names} selects samples, with patterns (\texttt{["L01\_*"]}). Use it for alignments
+made before \texttt{run\_sheet} kept this database, after an offset was redefined, or after
+the aligned database was saved over from samplescope. Its other positions are kept.
+
+\textbf{Do not open the position database itself} (\texttt{gmt} for \texttt{pos},
+\texttt{xrr\_test} for \texttt{tpos}) in samplescope, even if it is listed: its positions are
+dials, which samplescope takes as user positions. The markers are then tens of mm away from
+the samples, and a double click moves the stage there.
 
 %======================================================================
 \section{Checking before running}
@@ -532,7 +561,8 @@ run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None, lo
 \item[stacks] dict or mounting file (section~\ref{sec:mounting});
 \item[loader\_file] loader file, default \texttt{XRR\_DEFAULT\_LOADER\_FILE};
 \item[positions] position database where the aligned positions are saved, default the
-      session's \texttt{pos};
+      session's \texttt{pos}; the user positions for samplescope go to
+      \texttt{<its name>\_aligned} (section~\ref{sec:samplescope});
 \item[dry\_run] check and print the plan only;
 \item[only] list of BLISS names (\texttt{L03\_...}) to run, the others are skipped;
 \item[log] CSV run log, default \texttt{xrr\_run\_YYYYMMDD\_HHMMSS.csv} next to the
@@ -559,6 +589,8 @@ The samples are run in loader order, then slot order. For each one:
 \item \textbf{Save the position}: bg1 to 0, then \texttt{vxpi, vypi, vzpi, bg1, the} saved as
       dials under \texttt{<name>\_dial} (an existing position is overwritten without
       asking). Recall it later with \texttt{goto\_xrr\_position(pos, "L03\_sampleC")}.
+      The user vypi, vzpi, vxpi are written to \texttt{pos\_aligned}, for samplescope (a
+      failure there is printed in orange and does not stop the sample).
 \item \textbf{Measurement}: \texttt{newdataset("measurement")}, then the measure function.
 \item \textbf{Log} one row in the CSV file.
 \end{enumerate}
@@ -1106,6 +1138,8 @@ The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse}
 \item[goto\_xrr\_position(pos, name)] go to a saved position (three \texttt{gpos} with short
      pauses, in case a motor does not reach its position at once), then set the bg1 user
      position to 0. A position that does not exist raises \texttt{XrrSampleFailed}.
+\item[update\_aligned\_positions(positions=None, names=None)] rewrite the user positions for
+     samplescope (\texttt{pos\_aligned}) from the saved dials (section~\ref{sec:samplescope}).
 \end{description}
 
 \subsection{Beam and optics}

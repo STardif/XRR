@@ -52,7 +52,8 @@ with set_loader_vypi().
 Motor coordinates: dials are 0 at mid-course after homing (gmt.refcage); vxpi user = dial,
 vypi and vzpi user positions are offset to mid-range (100 and 37.5 mm). The loader file holds
 USER positions; the run moves and compares user positions; the aligned positions themselves
-are saved as dials (<name>_dial).
+are saved as dials (<name>_dial), and their user vypi, vzpi, vxpi in a database of their own
+for samplescope (pos -> pos_aligned, tpos -> tpos_aligned; see update_aligned_positions).
 
 Loader file: mempositions YAML (same format as mpos.py writetoyaml and samplescope, which
 shows the far end of the bottom of the column), an entry may give any of the three motors:
@@ -78,6 +79,7 @@ Ctrl-C stops the run.
 
 import csv as _csv
 import datetime as _datetime
+import fnmatch as _fnmatch
 import inspect as _inspect
 import os as _os
 import posixpath as _posixpath
@@ -778,6 +780,125 @@ def _print_plan(samples, sources, loaders, direction):
 # The run
 # ---------------------------------------------------------------------------
 
+# Aligned positions for samplescope. save_xrr_position saves dials, in the order vxpi, vypi,
+# vzpi: samplescope, which shows and moves user positions, cannot use them. run_sheet also
+# writes the aligned USER positions of vypi, vzpi, vxpi into a database of their own, named
+# after the position object: pos -> pos_aligned, tpos -> tpos_aligned. Test runs thus stay out
+# of the real one, nothing more is written to the position database, and the database of a
+# run is found again from the object it was run with. samplescope lists it (Select Database).
+# Only vypi, vzpi, vxpi: their offsets are fixed (mid-range), while the bg1 user position is
+# redefined for each sample. The dials in the position database stay the reference:
+# update_aligned_positions rewrites the aligned database from them.
+_ALIGNED_SUFFIX = "_aligned"
+_ALIGNED_PROFILE = "xrr_aligned"
+_ALIGNED_MOTORS = ("vypi", "vzpi", "vxpi")   # samplescope x, y, z on gmt
+
+
+def _default_positions(positions=None):
+    """positions, else the session's pos."""
+    if positions is not None:
+        return positions
+    try:
+        positions = _session_object("pos")
+    except NameError:
+        positions = None
+    if positions is None:
+        raise ValueError("no position database: pass positions=<mempositions object>")
+    return positions
+
+
+def _positions_name(positions):
+    """Name of a mempositions object in the session (pos, tpos...), else its database name."""
+    for namespace in (_session_env(), globals()):
+        for key, value in list(namespace.items()):
+            if value is positions and not key.startswith("_"):
+                return key
+    return str(getattr(positions, "dbname", "positions"))
+
+
+def _aligned_database_name(positions):
+    return _positions_name(positions) + _ALIGNED_SUFFIX
+
+
+def _aligned_position_name(position_name):
+    """Name in the aligned database: without "_dial" (gpos would take user values as dials)."""
+    return position_name.replace("_dial", "")
+
+
+def _aligned_database(positions):
+    """
+    The mempositions object of the aligned positions of `positions` (<name>_aligned), with its
+    own profile database of the same name holding the profile _ALIGNED_PROFILE.
+    """
+    name = _aligned_database_name(positions)
+    database = type(positions)(dbname=name, dbprofilename=name)
+    motors = list(_ALIGNED_MOTORS)
+    if database._profile.get(_ALIGNED_PROFILE) != motors:
+        if _ALIGNED_PROFILE in database._profile:
+            database.pdel(_ALIGNED_PROFILE)    # positions kept (no purge)
+        database.pdef(_ALIGNED_PROFILE, *[_session_object(m) for m in motors])
+        if database._profile.get(_ALIGNED_PROFILE) != motors:
+            raise RuntimeError(f"{name}: profile {_ALIGNED_PROFILE} could not be defined "
+                               f"with {', '.join(motors)}")
+    return database
+
+
+def _save_aligned_position(database, position_name, user_positions):
+    """Save {motor: user position} of _ALIGNED_MOTORS; an existing position is overwritten."""
+    database.wpos(_aligned_position_name(position_name),
+                  [float(user_positions[m]) for m in _ALIGNED_MOTORS],
+                  _ALIGNED_PROFILE, ask=False)
+
+
+def update_aligned_positions(positions=None, names=None):
+    """
+    Write the aligned positions saved in `positions` (default: the session's pos) into its
+    aligned database (pos -> pos_aligned, tpos -> tpos_aligned), as user vypi, vzpi, vxpi
+    computed from the saved dials with the current offsets, with their alignment date.
+    For alignments made before run_sheet kept this database, or to rewrite it if it was
+    changed (e.g. saved over from samplescope) or if an offset was redefined.
+    names: sample names or patterns, with or without "_dial" (e.g. ["L01_*"]); default all
+           the positions saved by the alignment (profile xyz_bg1_the).
+    Other positions of the aligned database are kept. Returns {name: {motor: user position}}.
+    """
+    positions = _default_positions(positions)
+    positions._syncread()
+    if isinstance(names, str):
+        names = [names]
+    patterns = [_aligned_position_name(n) for n in names] if names else None
+    found = {}
+    for key, entry in positions._mposbase.items():
+        if "_dial" not in key or entry.get("profile") != XRR_POSITION_PROFILE:
+            continue
+        name = _aligned_position_name(key)
+        if patterns and not any(_fnmatch.fnmatchcase(name, p) for p in patterns):
+            continue
+        dials = dict(zip(entry.get("motlist", []), entry.get("motpos", [])))
+        missing = [m for m in _ALIGNED_MOTORS if m not in dials]
+        if missing:
+            print(ORANGE(f"{key}: no {', '.join(missing)}, not written"))
+            continue
+        user = {m: float(_session_object(m).dial2user(dials[m])) for m in _ALIGNED_MOTORS}
+        found[name] = (user, entry.get("date"))
+    target = _aligned_database_name(positions)
+    if not found:
+        print(ORANGE(f"no aligned position in {_positions_name(positions)}"
+                     + (f" matching {names}" if names else "") + f": {target} not changed"))
+        return {}
+    database = _aligned_database(positions)
+    for name, (user, _) in sorted(found.items()):
+        _save_aligned_position(database, name, user)
+    # wpos dates them now: give them back their alignment date
+    database._syncread()
+    for name, (_, date) in found.items():
+        if date and name in database._mposbase:
+            database._mposbase[name]["date"] = date
+    database._syncwrite()
+    print(GREEN(f"{len(found)} aligned position(s) written to {target} (user "
+                f"{', '.join(_ALIGNED_MOTORS)}): in samplescope, Select Database > {target}"))
+    return {name: user for name, (user, _) in sorted(found.items())}
+
+
 def _aligned_positions():
     """User positions of vxpi, vypi, vzpi (what the run moves and compares; user and dial
     differ for vypi and vzpi) and their dials, plus the bg1 dial (bg1 user is reset to 0
@@ -851,19 +972,16 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
     loader_file:  loader positions (mempositions YAML, see the module docstring), default
                   XRR_DEFAULT_LOADER_FILE; loaders missing from it use the km table
     positions:    mempositions object where the aligned positions are saved as <name>_dial
-                  (default: the session's `pos`); existing positions are overwritten
+                  (default: the session's `pos`); existing positions are overwritten. The
+                  user vypi, vzpi, vxpi also go to a database named after it (pos ->
+                  pos_aligned, tpos -> tpos_aligned), which samplescope can display (see
+                  update_aligned_positions)
     dry_run:      check everything and print the plan, move nothing
     only:         list of BLISS sample names (L01_...) to run, the others are skipped
     log:          run log (CSV), default: xrr_run_<date>.csv next to the mounting file
                   (or the first stack file)
     """
-    if positions is None:
-        positions = globals().get("pos")
-        if positions is None:
-            from bliss import current_session
-            positions = current_session.env_dict.get("pos")
-        if positions is None:
-            raise ValueError("no position database: pass positions=<mempositions object>")
+    positions = _default_positions(positions)
 
     samples, sources, log_folder = read_stacks(stacks)
     check_samples(samples, positions)
@@ -873,6 +991,9 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
         if unknown:
             raise ValueError(f"only: unknown sample name(s) {unknown} (use the BLISS names, L01_...)")
     _print_plan(samples, sources, loaders, direction)
+    aligned_name = _aligned_database_name(positions)
+    print(f"\naligned positions: dials in {_positions_name(positions)} (<name>_dial), user "
+          f"{', '.join(_ALIGNED_MOTORS)} in {aligned_name} (samplescope)")
     if dry_run:
         folder = _os.path.dirname(_os.path.abspath(log)) if log else log_folder
         if not _os.access(folder or ".", _os.W_OK):
@@ -892,6 +1013,8 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
 
     previous_by_loader = {}  # loader -> last aligned sample of this loader (see XrrSample)
     current_vypi = None
+    aligned_database = None  # opened at the first aligned sample
+    aligned_saved = 0
     summary = {"ok": [], "failed": [], "skipped": []}
 
     for sample in samples:
@@ -925,6 +1048,16 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
                 row["position_name"] = _dial_position_name(sample.name)
                 aligned = _aligned_positions()
                 row.update({k: round(v, 5) for k, v in aligned.items()})
+                # user positions for samplescope: a failure here does not stop the sample
+                # (the dials above are the reference, update_aligned_positions rewrites them)
+                try:
+                    if aligned_database is None:
+                        aligned_database = _aligned_database(positions)
+                    _save_aligned_position(aligned_database, sample.name, aligned)
+                    aligned_saved += 1
+                except Exception as e:
+                    print(ORANGE(f"{sample.name}: not saved in {aligned_name} "
+                                 f"({type(e).__name__}: {e})"))
                 if sample.previous is not None:
                     # sanity checks within a stack: logged, and printed if suspicious
                     row["vzpi_step"] = round(aligned["vzpi"] - sample.previous["vzpi"], 4)
@@ -985,6 +1118,8 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
 
     print(GREEN(f"\nrun finished: {len(summary['ok'])} ok, {len(summary['failed'])} failed, "
                 f"{len(summary['skipped'])} skipped (log: {log})"))
+    if aligned_saved:
+        print(f"aligned positions in samplescope: Select Database > {aligned_name}")
     if summary["failed"]:
         print(RED(f"failed: {summary['failed']}"))
         print(f"rerun them with: run_sheet({stacks!r}, {loader_file!r}, only={summary['failed']!r})")

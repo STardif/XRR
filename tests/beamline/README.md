@@ -29,7 +29,7 @@ should run them, not an agent. Sections 1 and 2 move nothing and need no beam.
 | 4 | go to a sample with the runner | sample stage | 2 min |
 | 5 | alignment, function by function | sample stage, attenuators | 35 min |
 | 6 | short measurements | sample stage, psi | 20 min |
-| 7 | the runner: one loader, failures, Ctrl-C | everything | 70 min |
+| 7 | the runner: one loader, failures, Ctrl-C, samplescope | everything | 75 min |
 | 8 | column height, loader survey | sample stage | 15 min |
 | 9 | optional: mirror, monochromator, beam size | optics | 20 min |
 | 10 | clean-up | nothing | 2 min |
@@ -308,6 +308,9 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
   - sampleB and sampleC start with bg1 at the saved bg1 dial of the sample below, set as user
     0. Their coarse bg1 peak is then close to 0.1, not at the edge of the ±0.5 scan.
   - `tpos.spos()` lists `L01_sampleA_dial`, `L01_sampleB_dial` and `L01_sampleC_dial`.
+  - The plan ends with "aligned positions: dials in tpos (<name>_dial), user vypi, vzpi, vxpi
+    in tpos_aligned (samplescope)", and the run with "aligned positions in samplescope: Select
+    Database > tpos_aligned".
 - [ ] **7.2 Recipes from the sheet, a failure, the recipe interface.**
   `run_sheet({4: XRR + "/tests/beamline/stack4_recipes.csv"}, positions=tpos, log=LOG)`,
   about 20 min.
@@ -344,6 +347,17 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
 - [ ] **7.6 (optional, unattended) A whole stack.** For example
   `run_sheet({4: T + ":stack4"}, positions=tpos, log=LOG)` (4 samples, about 35 min), or
   stack1 (18 samples, about 2.5 h) at the end of a day. Every sample should be ok.
+- [ ] **7.7 Aligned samples in samplescope** (after 7.1), samplescope open with the camera.
+  - "Select Database" lists `tpos_aligned`. Select it: `L01_sampleA`, `L01_sampleB` and
+    `L01_sampleC` appear, with no question about "other motors".
+  - The stage is still at `L01_sampleC` after 7.1: its marker is at the current position. The
+    markers are about 1.3 mm apart in vzpi (one thickness) and at the same vypi.
+  - Double-click `L01_sampleB`: vypi and vzpi go to the vypi and vzpi of its row in `LOG`
+    (vxpi does not move with `--z None`). Then `goto_xrr_position(tpos, "L01_sampleB")`
+    should barely move vypi and vzpi.
+  - `update_aligned_positions(tpos)` prints "... aligned position(s) written to tpos_aligned"
+    (all the L01 and L04 samples aligned so far). Reload the database in samplescope: the
+    markers do not move, and the dates are those of the alignments.
 
 ## 8. Loader geometry
 
@@ -386,8 +400,9 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
   section 0, which resets the constants and the calibration, or run
   `xrr_set(XRR_DEFAULT_ALIGN="default_align", XRR_DEFAULT_MEASURE="default_measure")`.
   After a reload, load the real recipe files again with `load_recipes`.
-- To delete the test positions: `tpos.dpos("L*", ask=False)`. Otherwise keep them for
-  reference.
+- To delete the test positions: `tpos.dpos("L*", ask=False)` and
+  `mempositions("tpos_aligned", "tpos_aligned").dpos("L*", ask=False)`. Otherwise keep them
+  for reference.
 - Call `newsample(...)` with a real sample before real measurements.
 
 ## What to send back
@@ -403,6 +418,7 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
   - the scan columns of 5.2 and 6.2, and whether the attenuators changed in 5.2;
   - the vxpi blocks of 5.5-5.7;
   - the amplitude T (6.1) and the four `xrr_processor` values (6.2);
+  - what samplescope showed in 7.7, with a screenshot;
   - every orange or red line.
 - The files `/tmp/xrr_test_run.csv`, `/tmp/xrr_test_column.csv`, `/tmp/xrr_test_survey.csv`
   and `/tmp/xrr_test_loaders.yaml`, and the duration of 7.1.

@@ -92,3 +92,8 @@ check_column_height(stacks)                      # column heights against the sh
 - Each aligned position is saved as `<name>_dial` (overwritten without asking). A CSV log (source,
   user and dial positions, vzpi step, vxpi and bg1 changes, status, durations) is written next to
   the mounting file.
+- **Aligned samples in samplescope:** the user vypi, vzpi, vxpi of each aligned sample also go to a
+  database named after the position object (`pos_aligned` for `pos`, `tpos_aligned` for `tpos`):
+  "Select Database" in samplescope. `update_aligned_positions(pos)` rewrites it from the saved
+  dials (earlier alignments, changed offsets). Do not open `gmt` itself in samplescope: its
+  positions are dials.
