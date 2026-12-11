@@ -22,7 +22,8 @@ Sample names in BLISS are prefixed with the loader: sample "SiSi_17_1000" in loa
 "L01_SiSi_17_1000" (newsample, saved position L01_SiSi_17_1000_dial, run log, only=).
 Names therefore only have to be unique within a sheet.
 
-Sheet (.xlsx/.xls, or .csv), one row per sample, column names in the first row:
+Sheet (.xlsx, or .csv), one row per sample, column names in the first row (.xlsx and .xlsm are
+read with the Python standard library, no openpyxl needed; an old .xls needs xlrd):
     slot          position in the stack, 1 = bottom-most, then 2, 3, ... with no gap
     name          sample name: letters, digits, _ and -, unique in the sheet
     thickness_mm  total thickness of the assembly (e.g. 1.55 for 2 x 775 um)
@@ -79,9 +80,12 @@ import csv as _csv
 import datetime as _datetime
 import inspect as _inspect
 import os as _os
+import posixpath as _posixpath
 import re as _re
 import time as _time
 import traceback as _traceback
+import xml.etree.ElementTree as _ElementTree
+import zipfile as _zipfile
 
 
 # XRR_DEFAULT_LENGTH_MM (4 mm, sample length when the sheet gives none): see sample_measurement.py
@@ -91,6 +95,7 @@ XRR_NO_RECIPE = "none"
 XRR_SHEET_COLUMNS = ("slot", "name", "thickness_mm", "length_mm", "align", "measure")
 XRR_REQUIRED_COLUMNS = ("slot", "name", "thickness_mm")
 XRR_SHEET_EXTENSIONS = (".xlsx", ".xlsm", ".xls", ".csv")
+XRR_XLSX_EXTENSIONS = (".xlsx", ".xlsm")   # read without openpyxl; .xls needs xlrd
 XRR_THICKNESS_RANGE_MM = (0.2, 5.0)    # outside this range the sheet is refused
 XRR_POSITION_PROFILE = "xyz_bg1_the"   # mempositions profile used by save_xrr_position
 
@@ -383,26 +388,184 @@ def read_mounting(stacks):
     return mounting, base
 
 
+# --- .xlsx without openpyxl ----------------------------------------------------------------
+# An .xlsx file is a zip of XML parts: xl/workbook.xml lists the sheets, its relationships
+# (xl/_rels/workbook.xml.rels) give the part of each sheet and of the shared strings, and each
+# worksheet holds its cells (<c r="B3" t="s"><v>2</v></c>: shared string 2). Formulas are read
+# from the value Excel stored with them, as pandas does; dates come back as day numbers.
+
+def _xml_local(name):
+    """Tag or attribute name without its namespace."""
+    return name.rsplit("}", 1)[-1]
+
+
+def _xlsx_relationships(archive, part):
+    """{id: (type, part)} of a part of the package ("" for the package itself)."""
+    folder, base = _posixpath.split(part)
+    rels = _posixpath.join(folder, "_rels", base + ".rels")
+    if rels not in archive.namelist():
+        return {}
+    relationships = {}
+    for rel in _ElementTree.fromstring(archive.read(rels)):
+        if _xml_local(rel.tag) != "Relationship" or rel.get("TargetMode") == "External":
+            continue
+        target = rel.get("Target", "")
+        target = (target.lstrip("/") if target.startswith("/")
+                  else _posixpath.normpath(_posixpath.join(folder, target)))
+        relationships[rel.get("Id")] = (rel.get("Type", "").rsplit("/", 1)[-1], target)
+    return relationships
+
+
+def _xlsx_text(item):
+    """Text of a string item: plain <t>, or rich-text runs <r><t> (not the phonetic <rPh>)."""
+    parts = []
+    for child in item:
+        name = _xml_local(child.tag)
+        if name == "t":
+            parts.append(child.text or "")
+        elif name == "r":
+            parts += [t.text or "" for t in child if _xml_local(t.tag) == "t"]
+    return "".join(parts)
+
+
+def _xlsx_workbook(archive):
+    """([(sheet name, worksheet part)] in workbook order, shared strings)."""
+    workbook = next((target for kind, target in _xlsx_relationships(archive, "").values()
+                     if kind == "officeDocument"), "xl/workbook.xml")
+    relationships = _xlsx_relationships(archive, workbook)
+    sheets = []
+    for element in _ElementTree.fromstring(archive.read(workbook)).iter():
+        if _xml_local(element.tag) == "sheet":
+            rid = next((v for k, v in element.attrib.items() if _xml_local(k) == "id"), None)
+            kind, part = relationships.get(rid, (None, None))
+            if kind == "worksheet":  # not chart sheets
+                sheets.append((element.get("name"), part))
+    strings = []
+    for kind, part in relationships.values():
+        if kind == "sharedStrings":
+            strings = [_xlsx_text(item) for item in _ElementTree.fromstring(archive.read(part))
+                       if _xml_local(item.tag) == "si"]
+    return sheets, strings
+
+
+def _xlsx_column(reference):
+    """Column of a cell reference, from 0: "C12" -> 2."""
+    number = 0
+    for char in reference:
+        if not char.isalpha():
+            break
+        number = number * 26 + ord(char.upper()) - ord("A") + 1
+    return number - 1
+
+
+def _xlsx_value(cell, strings):
+    """Value of a <c> cell: str, int, float, bool, or None when empty."""
+    kind = cell.get("t", "n")
+    if kind == "inlineStr":
+        item = next((c for c in cell if _xml_local(c.tag) == "is"), None)
+        return None if item is None else _xlsx_text(item)
+    value = next((c.text for c in cell if _xml_local(c.tag) == "v"), None)
+    if value is None:
+        return None
+    if kind == "s":
+        return strings[int(value)]
+    if kind == "b":
+        return value.strip() in ("1", "true")
+    if kind in ("str", "e", "d"):  # formula text, error (#N/A), ISO date
+        return value
+    try:
+        return int(value)
+    except ValueError:
+        return float(value)
+
+
+def _xlsx_rows(xml, strings):
+    """Cell values of a worksheet: rows[i] is spreadsheet row i + 1 (None: empty cell),
+    up to the last row with a value."""
+    cells = {}
+    row_number = 0
+    for row in _ElementTree.fromstring(xml).iter():
+        if _xml_local(row.tag) != "row":
+            continue
+        row_number = int(row.get("r", row_number + 1))
+        column = -1
+        for cell in row:
+            if _xml_local(cell.tag) != "c":
+                continue
+            reference = cell.get("r")
+            column = _xlsx_column(reference) if reference else column + 1
+            value = _xlsx_value(cell, strings)
+            if value is not None:
+                cells.setdefault(row_number, {})[column] = value
+    width = max((max(row) + 1 for row in cells.values()), default=0)
+    return [[cells.get(r, {}).get(c) for c in range(width)]
+            for r in range(1, max(cells, default=0) + 1)]
+
+
+def _choose_sheet(path, names, sheet):
+    """The sheet to read: the one given, or the only one of the file."""
+    if sheet is None:
+        if len(names) != 1:
+            raise ValueError(f"{path} has {len(names)} sheets {names}: give file:sheet")
+        return names[0]
+    if sheet not in names:
+        raise ValueError(f"{path} has no sheet {sheet!r} (sheets: {names})")
+    return sheet
+
+
+def _rows_to_table(rows):
+    """pandas table of sheet rows, column names in the first row (as pandas.read_excel:
+    "Unnamed: 3" for a column without name, "name.1" for a repeated name)."""
+    import pandas as pd
+    header, body = (rows[0], rows[1:]) if rows else ([], [])
+    columns = []
+    for i, name in enumerate(header):
+        name = f"Unnamed: {i}" if _is_empty(name) else _as_name(name)
+        base, n = name, 0
+        while name in columns:
+            n += 1
+            name = f"{base}.{n}"
+        columns.append(name)
+    return pd.DataFrame(body, columns=columns, dtype=object)
+
+
+def read_excel_sheet(path, sheet=None):
+    """
+    (sheet name, pandas table) of a sheet of an Excel file, column names in its first row;
+    sheet None: the file must have only one. .xlsx and .xlsm are read with the standard
+    library (no openpyxl needed); .xls goes through pandas, which needs xlrd.
+    """
+    if not path.lower().endswith(XRR_XLSX_EXTENSIONS):
+        import pandas as pd
+        try:
+            workbook = pd.ExcelFile(path)
+        except ImportError as e:
+            raise ValueError(f"{path}: {e}; or save it as .xlsx or .csv") from None
+        sheet = _choose_sheet(path, workbook.sheet_names, sheet)
+        return sheet, workbook.parse(sheet, dtype=object)
+    try:
+        with _zipfile.ZipFile(path) as archive:
+            sheets, strings = _xlsx_workbook(archive)
+            sheet = _choose_sheet(path, [name for name, _ in sheets], sheet)
+            rows = _xlsx_rows(archive.read(dict(sheets)[sheet]), strings)
+    except (_zipfile.BadZipFile, KeyError, IndexError, _ElementTree.ParseError) as e:
+        raise ValueError(f"{path}: not a readable .xlsx file ({type(e).__name__}: {e}); "
+                         f"save it again from Excel (without password), or as .csv") from None
+    return sheet, _rows_to_table(rows)
+
+
 def read_stack(path, sheet, loader):
     """
     Read one stack: a sheet of an Excel file (sheet None: the file must have only one), or a
     .csv file. Returns a list of XrrSample for that loader. Raises ValueError with every
     unreadable row.
     """
-    import pandas as pd
     if path.lower().endswith(".csv"):
+        import pandas as pd
         table = pd.read_csv(path, dtype=object)
         source = path
     else:
-        workbook = pd.ExcelFile(path)
-        if sheet is None:
-            if len(workbook.sheet_names) > 1:
-                raise ValueError(f"{path} has {len(workbook.sheet_names)} sheets "
-                                 f"{workbook.sheet_names}: give file:sheet")
-            sheet = workbook.sheet_names[0]
-        elif sheet not in workbook.sheet_names:
-            raise ValueError(f"{path} has no sheet {sheet!r} (sheets: {workbook.sheet_names})")
-        table = workbook.parse(sheet, dtype=object)
+        sheet, table = read_excel_sheet(path, sheet)
         source = f"{path}:{sheet}"
     table.columns = [str(c).strip() for c in table.columns]
     missing = [c for c in XRR_REQUIRED_COLUMNS if c not in table.columns]
@@ -418,6 +581,10 @@ def read_stack(path, sheet, loader):
         if index == 0 and not _is_number(row["slot"]):
             continue  # description of the columns
         try:
+            empty = [c for c in XRR_REQUIRED_COLUMNS if _is_empty(row[c])]
+            if empty:
+                raise ValueError(f"empty {', '.join(empty)}")
+
             def optional(column):
                 return row[column] if column in table.columns else None
             samples.append(XrrSample(

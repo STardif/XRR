@@ -143,8 +143,9 @@ The position database needs the profile \texttt{xyz\_bg1\_the} (motors \texttt{v
 \texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{the}); the runner refuses to start
 without it. Create it once with \texttt{pdef} if it is missing.
 
-Python packages: \texttt{pandas} to read the sheets, with \texttt{openpyxl} for
-\texttt{.xlsx} files (a \texttt{.csv} sheet needs only pandas), and \texttt{PyYAML}.
+Python packages: \texttt{pandas} and \texttt{PyYAML}. The \texttt{.xlsx} sheets are read
+with the Python standard library (an \texttt{.xlsx} file is a zip of XML files), so
+\texttt{openpyxl} is not needed; only an old \texttt{.xls} file needs \texttt{xlrd}.
 
 \begin{quote}
 \textbf{Note.} Loading the macros creates the global \texttt{xrr\_plot} (the live curve
@@ -277,8 +278,10 @@ run_sheet(stacks, only=["L03_sampleC", "L04_sampleK"])
 \label{sec:sheets}
 
 Users describe each stack in one sheet, without knowing where it will be mounted. A sheet
-is a sheet of an Excel file (\texttt{.xlsx}, \texttt{.xlsm}, \texttt{.xls}) or a
-\texttt{.csv} file. An Excel file may hold several stacks, one per sheet; it is then given
+is a sheet of an Excel file (\texttt{.xlsx}, \texttt{.xlsm}; an old \texttt{.xls} needs
+\texttt{xlrd}) or a \texttt{.csv} file. Formulas are read from the value Excel saved with
+them, as with pandas: a file written by a program that does not compute them must be opened
+and saved in Excel once. An Excel file may hold several stacks, one per sheet; it is then given
 with the sheet name (\texttt{file.xlsx:stack1}).
 
 \subsection{Columns}
@@ -307,7 +310,9 @@ any other & no & passed to the functions in \texttt{sample.extra} (e.g. a commen
 Rules:
 \begin{itemize}
 \item The row just under the column names may describe the columns: it is skipped when its
-      \texttt{slot} is not a number. Blank rows are skipped.
+      \texttt{slot} is not a number. Blank rows are skipped; a row with an empty
+      \texttt{slot}, \texttt{name} or \texttt{thickness\_mm} is refused
+      (``row 7: empty thickness\_mm'', with the row number of the spreadsheet).
 \item \textbf{Every slot from 1 to the top sample must be listed}, because the height of
       each sample is computed from the thicknesses below it. A sample that should not be
       measured keeps its row, with \texttt{align} and \texttt{measure} set to \texttt{none}.
@@ -1153,6 +1158,8 @@ Name & Value & Meaning \\
 \item[check\_column\_height(stacks, loader\_file=None, loaders=None, ...)] section~\ref{sec:checks}.
 \item[survey\_loaders(...), set\_loader\_vypi(values, path=None)] section~\ref{sec:survey}.
 \item[read\_stacks(stacks)] read the sheets: (samples, sources, log folder).
+\item[read\_excel\_sheet(path, sheet=None)] (sheet name, pandas table) of one sheet, as the
+     runner reads it: \texttt{read\_excel\_sheet(path, "stack1")[1]} shows it at the prompt.
 \item[check\_samples(samples, positions=None)] the checks of the dry run.
 \item[loader\_table(samples, loader\_file=None)] positions of the mounted loaders.
 \item[read\_loader\_file(path), write\_loader\_file(path, loaders)] read and write a
@@ -1188,8 +1195,10 @@ Name & Value & Meaning \\
      \texttt{user\_script\_load}: load it with \texttt{load\_recipes} (section~\ref{sec:recipes}).
 \item[a constant changed at the prompt has no effect] use \texttt{xrr\_set}
      (section~\ref{sec:namespace}).
-\item[``Import openpyxl failed''] the Python environment of the session cannot read
-     \texttt{.xlsx}: install \texttt{openpyxl}, or save the sheet as \texttt{.csv}.
+\item[``not a readable .xlsx file''] the file is not a plain \texttt{.xlsx} (password,
+     another format renamed): save it again from Excel, or as \texttt{.csv}.
+\item[``Import xlrd failed''] an old \texttt{.xls} file: save it as \texttt{.xlsx} or
+     \texttt{.csv}.
 \item[``position database has no profile xyz\_bg1\_the''] define it with \texttt{pdef}.
 \item[``vxpi did not converge''] check the sample in the plots; it can be rerun with
      \texttt{only=}, or with a larger tolerance
@@ -1210,7 +1219,8 @@ The runner, the column check and the survey have been written and checked for sy
 \textbf{not yet run on the beamline}. Before the first unattended run, check in the session:
 
 \begin{itemize}
-\item a dry run reads the real sheets (pandas and openpyxl in the session);
+\item a dry run reads the real sheets (pandas in the session; \texttt{.xlsx} without
+      openpyxl);
 \item the conversion of the km table to vypi user positions (sign and offset of vypi);
 \item the bottom of the column (vzpi 74.9) with \texttt{check\_column\_height};
 \item the channel names of the motors after a continuous scan, and the attenuation 14 for

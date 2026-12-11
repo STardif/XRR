@@ -83,8 +83,10 @@ saves the positions in `pos` and writes the log next to the sheet.
 
 - [ ] **2.1 Dry run of the anonymized stacks.**
   `run_sheet(MOUNT, positions=tpos, log=LOG, dry_run=True)`.
-  - The .xlsx is read. An error naming openpyxl means that package is missing in the session:
-    the sheets can then only be read as .csv.
+  - The .xlsx is read without openpyxl (standard library; pandas only builds the table).
+    Before the dry run, `read_excel_sheet(T, "stack1")[1]` shows the sheet: 19 rows (the
+    description row, then slots 18 to 1, `sampleR` to `sampleA`, thickness 1.3).
+    Any error here: write it down and go on with section 3; the runner tests need the sheets.
   - For each loader, the plan prints the line "loader 1 <- .../stacks_template.xlsx:stack1:
     18 samples, column 23.400 mm, vypi ... (loader file)", then one row per sample, from
     `L01_sampleA` (slot 1) to `L01_sampleR` (slot 18), each with
@@ -366,7 +368,7 @@ Check that `xrr_set()` shows `XRR_DEFAULT_ALIGN = 'default_align'` and
 - Each step: OK, or what was printed.
 - In particular:
   - the "Replace [...]" list (1.1);
-  - the openpyxl error, if any (2.1);
+  - the sheet-reading error, if any (2.1);
   - the dark current (3.1);
   - the peak lines of 5.1-5.4, with `cen` if it was compared;
   - the vxpi blocks of 5.5-5.7;
