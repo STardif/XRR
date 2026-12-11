@@ -54,7 +54,7 @@ def _blocked_zones(y_positions, y, min_contrast=0.5):
 
 
 def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct=0.1, fast=True,
-                   manual_attenuators=14, vg4_gap=XRR_VG4_FINE_MM, vypi_range=None, log=None):
+                   manual_attenuators=14, vg4_gap=None, vypi_range=None, log=None):
     """
     Scan vypi across the loaders in the direct beam and report the blocked zone of each km.
 
@@ -64,7 +64,7 @@ def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct
     step, ct:            vypi step (mm, default XRR_SURVEY_STEP_MM) and count time per point
     fast:                continuous scan with det (default) or step scan with detc
     manual_attenuators:  fixed attenuation for the direct beam in fast mode (as align_vypi)
-    vg4_gap:             vg4 opening during the scan
+    vg4_gap:             vg4 opening during the scan, default XRR_VG4_FINE_MM
     vypi_range:          (start, end) user vypi scanned, default XRR_SURVEY_VYPI_RANGE
     log:                 optional CSV file with the scan (vypi, intensity)
     Returns {"zones": [(start, end)], "per_km": {km: {...}}, "suggested": {km: vypi}}.
@@ -72,6 +72,7 @@ def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct
     """
     kms = list(XRR_KM_NUMBERS) if kms is None else list(kms)
     step = XRR_SURVEY_STEP_MM if step is None else step
+    vg4_gap = XRR_VG4_FINE_MM if vg4_gap is None else vg4_gap
     vypi_range = XRR_SURVEY_VYPI_RANGE if vypi_range is None else vypi_range
     loader_file = XRR_DEFAULT_LOADER_FILE if loader_file is None else loader_file
     import os
@@ -82,7 +83,7 @@ def survey_loaders(loader_file=None, kms=None, vzpi_position=None, step=None, ct
         bottoms = [e["vzpi"] for e in expected.values()]
         vzpi_position = _np.mean(bottoms) + direction * 0.5
     first, last = min(vypi_range), max(vypi_range)
-    low_limit, high_limit = vypi.limits
+    low_limit, high_limit = sorted(vypi.limits)  # reversed for sign -1 when set in dial units
     first, last = max(first, low_limit), min(last, high_limit)
     centre, half = (first + last) / 2, (last - first) / 2
     npts = int(round((last - first) / step))

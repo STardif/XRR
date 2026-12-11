@@ -10,12 +10,26 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 
 `xrr_macros.py` executes the files below in order, in one shared namespace.
 
+BLISS 2.x runs it as a module of its own, starting from the session objects of the setup, and
+copies its public names into the session. The macros keep using their own names, so:
+
+- change a constant with `xrr_set(XRR_VXPI_TOLERANCE_MM=0.3)` (`xrr_set()` lists them), not by
+  assigning it at the prompt, which only changes the session's copy;
+- load a file of your own recipes with `load_recipes("/path/my_recipes.py")`, not
+  `user_script_load` (a user script does not see the macros: `NameError` when the recipe runs);
+- reloading resets the constants and the measured calibration (`XRR_CALIBRATION`); load the
+  recipe files again afterwards.
+
+Loading replaces the session's `align_bg1_fine`, `align_vzpi_fine`, `align_vxpi` and `godb`
+(defined in the gmt setup, `scripts/gmt.py`) by the XRR versions, which have other defaults.
+The names are kept on purpose: the XRR versions are meant to become the standard ones.
+
 ## Layout
 
 | File | Role |
 |---|---|
 | `xrr/common.py` | Shared helpers: Flint plot handle, attenuators (`try_to_move_filters`, `godb`), stored sample positions |
-| `xrr/fitting.py` | Checked fits for the alignment scans: `fit_peak` (Gaussian, e.g. vzpi at bg1 ±0.3) and `fit_edge` (error-function step, e.g. vypi); result rejected if outside the scan or implausible, half-height estimate as fallback, `XrrSampleFailed` if nothing usable; scan channel helpers |
+| `xrr/fitting.py` | Checked fits for the alignment scans: `fit_peak` (Gaussian: bg1 and vzpi scans) and `fit_edge` (error-function step, e.g. vypi); result rejected if outside the scan or implausible, half-height estimate as fallback, `XrrSampleFailed` if nothing usable; scan channel helpers |
 | `xrr/optics_alignment.py` | Optics/beam: mirror (`tunemir`), monochromator check, direct beam, beam size |
 | `xrr/sample_alignment.py` | Sample alignment: `bg1` (θ), `vzpi` (height), `vxpi` (along beam), `vypi` (transverse), the sequence `align` |
 | `xrr/sample_measurement.py` | XRR specular + background scans with online processing (`xrr_scan_ewoks`, `measure`), dark current and direct beam calibration |
@@ -66,8 +80,8 @@ check_column_height(stacks)                      # column heights against the sh
   single loader is narrow): `survey_loaders()` scans vypi across all loaders in the direct beam and
   suggests the centre of each loader's blocked zone; `set_loader_vypi({km: vypi, ...})` writes it
   to the loader file once and for all.
-- **Recipes** (`xrr/recipes.py`): functions named in the sheet, written in any macro file loaded in
-  the session; start from the commented `custom_align` / `custom_measure` templates. A
+- **Recipes** (`xrr/recipes.py`): functions named in the sheet; write your own in a file loaded
+  with `load_recipes(path)`, starting from the commented `custom_align` / `custom_measure` templates. A
   function with one required argument gets the sample (`recipe(sample)`, with `sample.first_in_loader`
   and `sample.previous` for narrower scans within a stack); a function whose arguments all have
   defaults (`align`, `alignAM`, `measure`, `measureAM`) is called without any. Raise `XrrSampleFailed`

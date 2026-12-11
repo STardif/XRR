@@ -98,7 +98,7 @@ XRR_POSITION_PROFILE = "xyz_bg1_the"   # mempositions profile used by save_xrr_p
 XRR_KM_NUMBERS = range(1, 14)          # kinematic mounts 1-6 (first row) and 7-13 (second row)
 XRR_KM_VXPI_FAR_END_MM = 10.0          # far end of the samples: +10 (km 1-6) or -10 (km 7-13)
 XRR_LOADER_BASE_VZPI = 74.9            # user vzpi of the bottom of the column (slot 1 side), just below
-                                       # the vzpi travel limit (75); ihma726 and ihma802 give 74.88-74.98
+                                       # the end of the vzpi travel (75; limit 75.2 after refcage); ihma726, ihma802: 74.88-74.98
                                        # whatever the loader: refine with check_column_height
 XRR_VZPI_DIRECTION = -1                # vzpi step from slot n to n+1
 XRR_DEFAULT_LOADER_FILE = _os.path.join(globals().get("_HERE", "."), "loaders", "loaders_gmt.yaml")
@@ -248,12 +248,14 @@ def km_default_position(km_number):
             "vxpi": km_vxpi_side(km_number) * XRR_KM_VXPI_FAR_END_MM}
 
 
-def write_loader_file(path, loaders, direction=XRR_VZPI_DIRECTION):
+def write_loader_file(path, loaders, direction=None):
     """
     Write loader positions {km: {"vypi", "vzpi", "vxpi"}} (user positions) as mempositions
     YAML, readable by read_loader_file, mempositions.readfromyaml and samplescope.
+    direction: vzpi_direction written in the file, default XRR_VZPI_DIRECTION.
     """
     import yaml
+    direction = XRR_VZPI_DIRECTION if direction is None else direction
     stamp = _datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
     base = {}
     for km in sorted(loaders):
@@ -612,12 +614,14 @@ _XRR_LOG_FIELDS = ("name", "sheet_name", "source", "loader", "slot", "status", "
 
 
 def _write_log_row(log_path, row):
+    """Append a row to the CSV log (header first in a new file); row None: header only."""
     new_file = not _os.path.exists(log_path)
     with open(log_path, "a", newline="") as f:
         writer = _csv.DictWriter(f, fieldnames=_XRR_LOG_FIELDS, extrasaction="ignore")
         if new_file:
             writer.writeheader()
-        writer.writerow({k: row.get(k, "") for k in _XRR_LOG_FIELDS})
+        if row is not None:
+            writer.writerow({k: row.get(k, "") for k in _XRR_LOG_FIELDS})
 
 
 def _go_to_start(sample, samples, loaders, direction, current_vypi):
@@ -636,9 +640,17 @@ def _go_to_start(sample, samples, loaders, direction, current_vypi):
         target_vxpi = sample_vxpi(sample, loaders)
     if current_vypi is None or abs(current_vypi - target_vypi) > 1e-3:
         print(GREEN(f"going to loader {sample.loader}: vypi {target_vypi:.3f}"))
-    # user positions (loader table and previous sample are user positions); bg1 user 0 =
-    # horizontal of the previous sample, the best starting point within a stack
-    umv(vypi, target_vypi, vzpi, target_vzpi, vxpi, target_vxpi, bg1, 0)
+    # user positions (loader table and previous sample are user positions). bg1: the
+    # horizontal of the previous aligned sample (its saved dial), the best starting point
+    # within a stack, set as user 0. A sample that failed in between may have redefined the
+    # bg1 user offset: it is not used.
+    if sample.previous is not None:
+        target_bg1 = bg1.dial2user(sample.previous["bg1_dial"])
+    else:
+        target_bg1 = 0
+    umv(vypi, target_vypi, vzpi, target_vzpi, vxpi, target_vxpi, bg1, target_bg1)
+    if sample.previous is not None:
+        bg1.position = 0
     return target_vypi
 
 
@@ -674,12 +686,20 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
             raise ValueError(f"only: unknown sample name(s) {unknown} (use the BLISS names, L01_...)")
     _print_plan(samples, sources, loaders, direction)
     if dry_run:
+        folder = _os.path.dirname(_os.path.abspath(log)) if log else log_folder
+        if not _os.access(folder or ".", _os.W_OK):
+            print(ORANGE(f"the run log cannot be written in {folder}: give log=<writable file>"))
         print(GREEN("\ndry run: stacks accepted, nothing moved"))
         return
 
     if log is None:
         stamp = _datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         log = _os.path.join(log_folder, f"xrr_run_{stamp}.csv")
+    # create the log now: an unwritable folder stops the run before anything moves
+    try:
+        _write_log_row(log, None)
+    except OSError as e:
+        raise OSError(f"cannot write the run log {log} ({e}): give log=<writable file>") from None
     print(GREEN(f"run log: {log}"))
 
     previous_by_loader = {}  # loader -> last aligned sample of this loader (see XrrSample)
@@ -760,9 +780,20 @@ def run_sheet(stacks, loader_file=None, positions=None, dry_run=False, only=None
                 filters.auto()
             except Exception:
                 pass
+        except BaseException:
+            # Ctrl-C or a scan abort: the run stops (this sample is not logged), attenuators
+            # back to automatic as after a failure
+            try:
+                filters.auto()
+            except Exception:
+                pass
+            raise
 
         row["recipe_results"] = repr(sample.results) if sample.results else ""
-        _write_log_row(log, row)
+        try:
+            _write_log_row(log, row)
+        except OSError as e:
+            print(RED(f"could not write the run log {log}: {e}"))
 
     print(GREEN(f"\nrun finished: {len(summary['ok'])} ok, {len(summary['failed'])} failed, "
                 f"{len(summary['skipped'])} skipped (log: {log})"))

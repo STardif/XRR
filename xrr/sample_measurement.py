@@ -52,10 +52,8 @@ def xrr_scan_ewoks(psi_start, psi_stop, npts, count_time,
 
 def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
             bg_psi_start=None, bg_psi_stop=None, bg_npts=None, bg_offset=.05, bg_count_time=None,
-            sample_length=XRR_DEFAULT_LENGTH_MM, direct_beam_amp=None,
-            dark_current=None, beam_size=XRR_BEAM_SIZE_MM,
-            zrange=XRR_PROCESSOR_ZRANGE, qmax=XRR_PROCESSOR_QMAX,
-            peak_distance=XRR_PROCESSOR_PEAK_DISTANCE, direct_beam=False, open_beamline=True):
+            sample_length=None, direct_beam_amp=None, dark_current=None, beam_size=None,
+            zrange=None, qmax=None, peak_distance=None, direct_beam=False, open_beamline=True):
     """
     XRR measurement: specular scan (psi, bg1 = psi/2), background scan with bg1 offset by
     bg_offset, then online processing. The defaults reproduce the previous measure().
@@ -63,9 +61,10 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     Background scan: bg_psi_start, bg_psi_stop, bg_npts and bg_count_time default to the
     specular scan values.
     These xrr_processor parameters are set here, so they are not inherited from a previous
-    measurement (defaults: the XRR_* constants above): sample_length (mm), direct_beam_amp,
-    dark_current (mon4 counts/s), beam_size (mm), zrange, qmax, peak_distance; itime is the
-    count time. energy, tthmin and the dataset paths stay as in the session; they are printed.
+    measurement: sample_length (mm), direct_beam_amp, dark_current (mon4 counts/s),
+    beam_size (mm), zrange, qmax, peak_distance; itime is the count time. None: the XRR_*
+    constants above, read at each call (XRR_DEFAULT_LENGTH_MM, XRR_BEAM_SIZE_MM,
+    XRR_PROCESSOR_*), so that xrr_set changes them. energy, tthmin and the dataset paths stay as in the session; they are printed.
     dark_current None: XRR_CALIBRATION (XRR_MON4_DARK_CPS or the last measure_dark_current).
     direct_beam_amp (detc / (mon4 - dark) at psi = 0, the beam through the aligned sample):
         None     XRR_CALIBRATION (XRR_DIRECT_BEAM_AMP or the last measure_direct_beam_amp)
@@ -79,6 +78,15 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
     bg_psi_stop = psi_stop if bg_psi_stop is None else bg_psi_stop
     bg_npts = npts if bg_npts is None else bg_npts
     bg_count_time = count_time if bg_count_time is None else bg_count_time
+    if bg_count_time != count_time:
+        # ewoksbm32 uses itime for both scans (itime_bg = itime)
+        print(ORANGE(f"bg_count_time {bg_count_time} differs from count_time {count_time}: the "
+                     f"on-line processing corrects the background dark current with {count_time} s"))
+    sample_length = XRR_DEFAULT_LENGTH_MM if sample_length is None else sample_length
+    beam_size = XRR_BEAM_SIZE_MM if beam_size is None else beam_size
+    zrange = XRR_PROCESSOR_ZRANGE if zrange is None else zrange
+    qmax = XRR_PROCESSOR_QMAX if qmax is None else qmax
+    peak_distance = XRR_PROCESSOR_PEAK_DISTANCE if peak_distance is None else peak_distance
 
     if open_beamline:
         open_bl()
@@ -111,6 +119,18 @@ def measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
                     bg_offset=bg_offset, bg_count_time=bg_count_time)
 
 
+def _reopen_beam(tries=3):
+    """go() (attenuators, shutters 1 and 2), retried: its mv(fil) fails at random."""
+    for attempt in range(1, tries + 1):
+        print(GREEN("reopening the beam (go)"))
+        try:
+            go()
+            return
+        except Exception as e:
+            print(RED(f"go() failed ({type(e).__name__}: {e}), try {attempt} of {tries}"))
+    raise RuntimeError("could not reopen the beam: the shutters may be closed, run go()")
+
+
 def measure_dark_current(count_time=None, update=True, shutters=None):
     """
     mon4 dark current (counts/s): close the shutters, new sample "dark_current" with a dataset
@@ -131,8 +151,7 @@ def measure_dark_current(count_time=None, update=True, shutters=None):
         scan = sct(count_time, mon4)
         counts = float(_np.sum(_scan_values(scan, mon4)))
     finally:
-        print(GREEN("reopening the beam (go)"))
-        go()
+        _reopen_beam()
     dark = counts / count_time
     if dark > XRR_DARK_MAX_CPS:
         print(RED(f"mon4 dark current {dark:.0f} counts/s above {XRR_DARK_MAX_CPS}: beam on mon4? "

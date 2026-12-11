@@ -24,6 +24,60 @@ class XrrSampleFailed(Exception):
     """
 
 
+# ---------------------------------------------------------------------------
+# Name space. With BLISS 2.x, user_script_load runs xrr_macros.py as a module of its own: it
+# starts from the session objects as they were at the end of the setup (bliss.setup_globals),
+# and its public names are then copied into the session. Hence:
+#   - an XRR_* constant assigned at the prompt changes only the session's copy: use xrr_set;
+#   - an object created at the prompt after the setup is not seen here: _session_object;
+#   - a recipe file loaded with user_script_load does not see these macros: load_recipes.
+# ---------------------------------------------------------------------------
+
+def _session_env():
+    try:
+        from bliss import current_session
+        return current_session.env_dict
+    except Exception:
+        return {}
+
+
+def _session_object(name):
+    """
+    An object of the session by name: these macros' name space first (objects of the setup),
+    then the session (objects created at the prompt after the setup).
+    """
+    if name in globals():
+        return globals()[name]
+    try:
+        return _session_env()[name]
+    except KeyError:
+        raise NameError(f"{name} is not defined in the session") from None
+
+
+def xrr_set(**values):
+    """
+    Change XRR_* constants for the macros, e.g. xrr_set(XRR_VXPI_TOLERANCE_MM=.3).
+    XRR_VXPI_TOLERANCE_MM = .3 typed at the prompt only changes the session's copy, not the
+    value the macros use. The change lasts until the macros are reloaded.
+    Without arguments: print the constants and their values.
+    """
+    namespace = globals()
+    constants = sorted(k for k in namespace if k.startswith("XRR_") and not callable(namespace[k]))
+    if not values:
+        for k in constants:
+            print(f"{k} = {namespace[k]!r}")
+        return
+    unknown = [k for k in values if k not in constants]
+    if unknown:
+        raise KeyError(f"unknown constant(s) {unknown}; xrr_set() lists them")
+    env = _session_env()
+    for k, v in values.items():
+        print(f"{k}: {namespace[k]!r} -> {v!r}")
+        namespace[k] = v
+        if k in env:
+            env[k] = v
+
+
 def display_position(motor):
     print(YELLOW(f"{motor.name} position is {motor.position:.3f}"))
 
@@ -69,7 +123,8 @@ def goto_xrr_position(memposition_obj, position_name):
         print(GREEN(f"now at {position_name}"))
         print(YELLOW(f"bg1 has been reset from {prev_bg1} to 0"))
     else:
-        print(RED(f"ERROR: position {position_name} not found in memposition {memposition_obj.name}"))
+        # stop here: the callers would otherwise align and measure wherever the stage is
+        raise XrrSampleFailed(f"position {position_name} not found in memposition {memposition_obj.name}")
 
 
 def godb():

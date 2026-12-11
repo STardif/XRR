@@ -18,8 +18,8 @@ the next slots follow in the direction vzpi_direction. The column then spans
     end B (last slot)    = end A + direction * sum of the thicknesses
 At each end, vzpi is scanned over +/- margin with bg1 at 0: the beam is blocked inside the
 column and passes outside it. The end is where the intensity crosses half way between the
-blocked and the free levels. The bottom of the column (74.9) is close to the vzpi travel
-limit (75.2 after refcage): a window that would pass a limit of vzpi (vzpi.limits) is
+blocked and the free levels. The bottom of the column (74.9) is close to the end of the vzpi
+travel (75; software limit 75.2 after refcage): a window that would pass a limit of vzpi (vzpi.limits) is
 shifted inside it, XRR_COLUMN_LIMIT_GAP_MM away, keeping its width.
 
 Scans follow the convention of the alignment functions:
@@ -111,7 +111,7 @@ def _scan_column_end(estimate, outside_sign, margin, npts, ct, fast):
 
 
 def check_column_height(stacks, loader_file=None, loaders=None, margin=0.5, npts=100, ct=0.1,
-                        fast=True, manual_attenuators=14, vg4_gap=XRR_VG4_FINE_MM, tolerance=None, log=None):
+                        fast=True, manual_attenuators=14, vg4_gap=None, tolerance=None, log=None):
     """
     Measure the height of each loader's column and compare it with the sheet.
 
@@ -121,12 +121,14 @@ def check_column_height(stacks, loader_file=None, loaders=None, margin=0.5, npts
     margin, npts, ct:    each end is scanned over vzpi estimate +/- margin (mm)
     fast:                continuous scans with det (default) or step scans with detc
     manual_attenuators:  fixed attenuation for the direct beam in fast mode (as align_vypi)
-    vg4_gap:             vg4 opening during the scans (as transmission_direct_beam)
+    vg4_gap:             vg4 opening during the scans, default XRR_VG4_FINE_MM (as
+                         transmission_direct_beam)
     tolerance:           mm, default XRR_COLUMN_TOLERANCE_MM
     log:                 optional CSV file for the results
     Returns a list of dicts, one per loader. Moves nothing back afterwards.
     """
     tolerance = XRR_COLUMN_TOLERANCE_MM if tolerance is None else tolerance
+    vg4_gap = XRR_VG4_FINE_MM if vg4_gap is None else vg4_gap
     samples, sources, _ = read_stacks(stacks)
     check_samples(samples)  # same checks as run_sheet (slots 1..N, no gap)
     tables, direction = loader_table(samples, loader_file)

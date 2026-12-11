@@ -66,6 +66,42 @@ user_script_load("/data/bm32/inhouse/STAFF/SAM/GitHub/XRR/xrr_macros.py", export
 shared name space, so they can call each other. Every function becomes available in the
 session. Reload with the same command after changing a file.
 
+\subsection{The name space of the macros}
+\label{sec:namespace}
+
+With BLISS 2 (2.3 on BM32 in 2026), \texttt{user\_script\_load} runs \texttt{xrr\_macros.py}
+as a module of its own. The module starts from the objects of the session \emph{as they were
+at the end of the session setup}, and its public names are then copied into the session.
+The macros keep using their own names, which has three consequences:
+
+\begin{itemize}
+\item \textbf{Constants}: \texttt{XRR\_VXPI\_TOLERANCE\_MM = 0.3} typed at the prompt only
+      changes the session's copy; the macros keep their value. Use
+      \texttt{xrr\_set(XRR\_VXPI\_TOLERANCE\_MM=0.3)}; \texttt{xrr\_set()} lists the constants.
+\item \textbf{Recipe files}: a file of your own loaded with \texttt{user\_script\_load} does
+      not see the macros (\texttt{NameError: name 'align' is not defined} when the recipe
+      runs). Load it with \texttt{load\_recipes(path)} (section~\ref{sec:recipes}).
+\item \textbf{Objects created at the prompt} after the setup (e.g.\ a new
+      \texttt{xrr\_processor} or position database) are not seen by the macros: reload the
+      macros after creating them. Only \texttt{nanochannels\_pos} (older series macros) and
+      the \texttt{positions} of \texttt{run\_sheet} are looked up in the session when used.
+\end{itemize}
+
+Reloading the macros resets the constants changed with \texttt{xrr\_set} and the calibration
+measured with \texttt{measure\_dark\_current} and \texttt{measure\_direct\_beam\_amp}
+(\texttt{XRR\_CALIBRATION}); load the recipe files again afterwards, since their functions
+keep calling the macros they were loaded with.
+
+\textbf{Names shared with the session.} The gmt setup (\texttt{scripts/gmt.py}) defines
+\texttt{align\_bg1\_fine}, \texttt{align\_vzpi\_fine}, \texttt{align\_vxpi}, \texttt{go} and
+\texttt{godb}. Loading the macros replaces the first three and \texttt{godb} in the session
+(BLISS prints ``Replace [...] in session env''), with other defaults:
+\texttt{align\_vxpi} at bg1 $-0.3$ and $+0.3$ instead of 0.1 and 0.3, \texttt{align\_vzpi\_fine}
+at bg1 0.3 instead of 0.1. \texttt{go} is the session's. If the setup is run again, the
+prompt gets the session versions back, while the macros, the recipes and \texttt{run\_sheet}
+keep using theirs. The names are kept on purpose: the XRR versions are meant to become the
+standard ones.
+
 \begin{table}[h]
 \centering
 \caption{Files of the repository.}
@@ -97,10 +133,11 @@ File & Content \\
 The macros use the following objects of the \texttt{gmt} session: the motors \texttt{vxpi},
 \texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{psi}, \texttt{the}, \texttt{vg4}; the
 counters \texttt{det} (raw) and \texttt{detc} (dead-time corrected); the attenuators
-\texttt{filters} and \texttt{fil}; the processing object \texttt{xrr\_processor}; the
-position database \texttt{pos} (mempositions); Flint, and the usual BLISS commands
-(\texttt{umv}, \texttt{fdscan}, \texttt{dscan}, \texttt{a2scan}, \texttt{cen},
-\texttt{newsample}, \texttt{newdataset}, \texttt{elog\_print}, \texttt{open\_bl}).
+\texttt{filters} and \texttt{fil}; the monitor \texttt{mon4}; the processing object
+\texttt{xrr\_processor}; the position database \texttt{pos} (mempositions); Flint; the BLISS
+commands (\texttt{umv}, \texttt{dscan}, \texttt{a2scan}, \texttt{sct}, \texttt{cen},
+\texttt{newsample}, \texttt{newdataset}, \texttt{elog\_print}) and the commands of the gmt
+setup (\texttt{fdscan}, \texttt{go}, \texttt{open\_bl}, \texttt{shcl}).
 
 The position database needs the profile \texttt{xyz\_bg1\_the} (motors \texttt{vxpi},
 \texttt{vypi}, \texttt{vzpi}, \texttt{bg1}, \texttt{the}); the runner refuses to start
@@ -507,8 +544,8 @@ The samples are run in loader order, then slot order. For each one:
         estimated from the bottom and the thicknesses, vxpi of its centre;
   \item next samples: from the last aligned sample of the same loader, vzpi shifted by the
         difference of the estimated heights, vxpi by the difference of the centres (different
-        lengths), bg1 user 0 = horizontal of that sample. A failed sample in between does not
-        matter.
+        lengths), bg1 at the saved dial of that sample (its horizontal), set as user 0. A
+        failed sample in between does not matter, even if it redefined the bg1 user position.
   \end{itemize}
 \item \texttt{newsample(<BLISS name>)}.
 \item \textbf{Alignment}: \texttt{newdataset("alignment")}, then the align function of the
@@ -538,7 +575,9 @@ failed: ['L03_sampleK', 'L04_sampleB']
 rerun them with: run_sheet({...}, None, only=['L03_sampleK', 'L04_sampleB'])
 \end{lstlisting}
 
-\texttt{Ctrl-C} stops the run (the current sample is not logged).
+\texttt{Ctrl-C} stops the run (the current sample is not logged); the attenuators are set
+back to automatic. The run log is created before the first move: if it cannot be written
+the run does not start (the dry run warns).
 
 \subsection{Run log}
 
@@ -603,18 +642,21 @@ align(coarse_extent=1, coarse_npts=200, coarse_bg1=.1, bg1_position=.3,
 
 \begin{enumerate}
 \item \textbf{Coarse bg1} (\texttt{align\_bg1\_coarse}): vg4 at 0.6, bg1 =
-      \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} with
-      \texttt{coarse\_npts} points (0.2~s); bg1 goes to the centre of the peak, whose user
-      position is then set to \texttt{coarse\_bg1}.
+      \texttt{coarse\_bg1}, psi = 2 bg1, bg1 scanned over $\pm$\texttt{coarse\_extent} in
+      \texttt{coarse\_npts} intervals (0.2~s); the peak is fitted with \texttt{fit\_peak}
+      (section~\ref{sec:fits}), bg1 goes to its centre, whose user position is then set to
+      \texttt{coarse\_bg1}. If no usable peak is found, bg1 does not move and the sample fails.
 \item \textbf{Height} (\texttt{align\_vzpi\_fine}): vg4 at 0.05, bg1 =
       \texttt{bg1\_position}, psi = 2 bg1, vzpi scanned over $\pm$\texttt{vzpi\_extent};
       the peak is fitted with \texttt{fit\_peak} (section~\ref{sec:fits}) and vzpi goes to
       its centre. If no usable peak is found, vzpi does not move and the sample fails.
 \item \textbf{Fine bg1} (\texttt{align\_bg1\_fine}): vg4 0.05, step scan of bg1 over
-      $\pm$0.05 (50 points, 0.2~s, \texttt{detc}); bg1 user is set to \texttt{bg1\_position}
-      at the peak.
+      $\pm$0.05 (50 intervals, 0.2~s, \texttt{detc}); bg1 user is set to
+      \texttt{bg1\_position} at the peak (\texttt{fit\_peak}, as for the coarse scan).
 \item \textbf{Position along the beam} (\texttt{align\_vxpi}, section~\ref{sec:vxpi}),
-      \texttt{vxpi\_repeats} times, or until it converges if \texttt{vxpi\_converge}.
+      \texttt{vxpi\_repeats} times (0: not at all), or until it converges if
+      \texttt{vxpi\_converge}; each pass ends with vzpi at the height extrapolated to
+      bg1 = 0 and bg1 at 0.
 \item \textbf{Fine bg1} again.
 \item \textbf{Direct beam} (\texttt{transmission\_direct\_beam}) if \texttt{direct\_beam}.
 \end{enumerate}
@@ -632,15 +674,18 @@ dashed line: centre of mass).}
 
 Variants (\texttt{xrr/recipes.py}):
 \begin{description}
-\item[fast\_align()] coarse scan $\pm$0.5 with 100 points, no direct beam scan.
-\item[alignAM()] coarse scan $\pm$0.6 with 150 points (the bg1 zero moved by up to 0.6$^\circ$
+\item[fast\_align()] coarse scan $\pm$0.5 in 100 intervals, no direct beam scan.
+\item[alignAM()] coarse scan $\pm$0.6 in 150 intervals (the bg1 zero moved by up to 0.6$^\circ$
      between neighbours in February 2026), bg1 at 0.2 for the height, vxpi aligned twice at
      bg1 $\pm$0.3 ($\pm$0.2 gave corrections of up to 2~mm), no direct beam scan.
 \item[default\_align(sample)] the default of the sheets: \texttt{align} with vxpi aligned
      until it converges and no direct beam scan (it is done in \texttt{default\_measure}).
-     The coarse scan is $\pm$1 with 200 points for the first sample of a loader, $\pm$0.5
-     with 100 points for the next ones, which start from the previous sample.
+     The coarse scan is $\pm$1 in 200 intervals for the first sample of a loader, $\pm$0.5
+     in 100 intervals for the next ones, which start from the previous sample.
 \end{description}
+
+Scan sizes are given as in BLISS: \texttt{npts} is the number of \emph{intervals}, so a scan
+has \texttt{npts}~+~1 points (\texttt{dscan}, \texttt{a2scan} and \texttt{fdscan} alike).
 
 \subsection{Position along the beam (vxpi)}
 \label{sec:vxpi}
@@ -648,12 +693,32 @@ Variants (\texttt{xrr/recipes.py}):
 The sample must be centred on the rotation axis of bg1. If the illuminated centre is at a
 distance $d$ from the axis, tilting the sample by $\pm\delta$ moves its surface up and down
 by $d \sin\delta$ (figure~\ref{fig:vxpiprinciple}). \texttt{align\_vxpi} measures the height
-(vzpi scan, $\pm$0.075~mm, 150 points) at bg1 = $-\delta$ and $+\delta$
+(vzpi scan, $\pm$0.075~mm, 150 intervals of 1~$\mu$m) at bg1 = $-\delta$ and $+\delta$
 (\texttt{vxpi\_bg1\_low} = $-0.3^\circ$, \texttt{vxpi\_bg1\_high} = $+0.3^\circ$) and
 corrects vxpi by $d = \Delta\mathrm{vzpi} / (2\delta)$ ($\delta$ in radians). In general
-$d = \Delta\mathrm{vzpi} / (\mathrm{high} - \mathrm{low})$: the two angles may be on the
-same side of 0 (e.g.\ 0.2 and 0.6), but must differ, and the closer they are the noisier the
-correction.
+the height found by vzpi follows $\mathrm{vzpi}(\theta) = h + d \tan\theta$, with $\theta$
+the bg1 angle and $h$ the height at $\theta = 0$. The two scans give
+$d = \Delta\mathrm{vzpi} / (\tan\theta_{\mathrm{high}} - \tan\theta_{\mathrm{low}})$ and
+$h = (\mathrm{vzpi}_{\mathrm{low}} \tan\theta_{\mathrm{high}} - \mathrm{vzpi}_{\mathrm{high}} \tan\theta_{\mathrm{low}}) / (\tan\theta_{\mathrm{high}} - \tan\theta_{\mathrm{low}})$,
+the mean of the two heights for $\pm\delta$. The two angles may be on the same side of 0 (e.g.\ 0.2
+and 0.6), but must differ, and the closer they are the noisier the correction.
+
+In one move, vxpi is then corrected by $d$, vzpi goes to $h$ and bg1 to 0: once the centre
+is on the axis, its height no longer depends on bg1, and $h$ is the height for every angle
+of the measurement. (Before December 2026, vzpi stayed at the height found at
+$\theta_{\mathrm{high}}$, off by $d \tan\theta_{\mathrm{high}}$: 10~$\mu$m for a 2~mm
+correction at 0.3$^\circ$.) The moves are printed before they are made, relative to the
+position after the second scan, for instance
+
+\begin{lstlisting}
+vxpi alignment: vzpi 37.4948 at bg1 -0.300, 37.5052 at bg1 +0.300 (delta vzpi +0.0105 mm); moves (errors: fits only):
+  vxpi +1.002 mm +/- 0.002  estimated correction, to 9.002
+  vzpi -0.0052 mm  to 37.5000 +/- 0.0003, the height at bg1 = 0
+  bg1  -0.300 deg  to 0
+\end{lstlisting}
+
+When the alignment has converged, the next pass gives a vxpi correction within the
+tolerance and a vzpi move of a few $\mu$m.
 
 \begin{figure}[h]
 \centering
@@ -662,7 +727,7 @@ correction.
 (circles) is the same for both angles; the sample centre (crosses), a distance $d$ away along
 the sample, goes down at $-\delta$ and up at $+\delta$, so the two vzpi alignments differ by
 about $2d\delta$. (b) After vxpi is moved by $d$, the centre is on the axis and its height no
-longer changes with bg1.}
+longer changes with bg1: vzpi goes to the height at bg1 = 0, the mean of the two.}
 \label{fig:vxpiprinciple}
 \end{figure}
 
@@ -701,8 +766,8 @@ position) with \texttt{fit\_edge} (falling, then rising intensity). If an edge i
 found, or if the width differs from 20~mm by more than 2~mm, vypi stays where it was
 (\texttt{XRR\_VYPI\_EDGE\_WINDOW\_MM}, \texttt{XRR\_LOADER\_WIDTH\_MM},
 \texttt{XRR\_LOADER\_WIDTH\_TOLERANCE\_MM}).
-It returns the centre and the width (\texttt{None} if an edge was not found) and is not
-part of the default sequence.
+It returns the centre and the width, or the unchanged vypi and \texttt{None} when vypi was
+not moved, and is not part of the default sequence.
 
 \subsection{Fits}
 \label{sec:fits}
@@ -745,6 +810,14 @@ eight height scans of flat samples at bg1 = 0 (beam cut by the sample: not a pea
 \texttt{align\_vxpi} prints the vxpi offset with its error from the two fits (statistics
 only: the scatter between alignments is larger).
 
+The bg1 scans (coarse and fine) are fitted the same way since December 2026; they used
+\texttt{cen} before, which returns a value even on noise. Of the 81 archived bg1 scans (all
+step scans), 66 were fitted, 6 used the half-height estimate (a peak narrower than one step,
+or the fit outside the scan) and 9 were rejected: 4 peaks cut at the end of the scan, 4
+without a peak above the noise (AM\_N2\_Nextral\_300 again) and an aborted scan. Where both
+give a value, the fit and \texttt{cen} agree within 0.004$^\circ$ on the fine scans and
+0.03$^\circ$ on the coarse ones.
+
 %======================================================================
 \section{Measurement}
 \label{sec:measurement}
@@ -752,11 +825,12 @@ only: the scatter between alignments is larger).
 \begin{lstlisting}
 measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
         bg_psi_start=None, bg_psi_stop=None, bg_npts=None, bg_offset=.05, bg_count_time=None,
-        sample_length=XRR_DEFAULT_LENGTH_MM, direct_beam_amp=None,
-        dark_current=None, beam_size=XRR_BEAM_SIZE_MM,
-        zrange=XRR_PROCESSOR_ZRANGE, qmax=XRR_PROCESSOR_QMAX,
-        peak_distance=XRR_PROCESSOR_PEAK_DISTANCE, direct_beam=False, open_beamline=True)
+        sample_length=None, direct_beam_amp=None, dark_current=None, beam_size=None,
+        zrange=None, qmax=None, peak_distance=None, direct_beam=False, open_beamline=True)
 \end{lstlisting}
+
+A processing parameter left to \texttt{None} takes the value of its constant
+(table~\ref{tab:processing}) at each call, so \texttt{xrr\_set} changes it.
 
 \texttt{measure} runs (\texttt{xrr\_scan\_ewoks}):
 
@@ -765,7 +839,9 @@ measure(psi_start=-.2, psi_stop=4.2, npts=440, count_time=1,
       \texttt{psi\_stop} with bg1 = psi/2, \texttt{npts} intervals, \texttt{count\_time} per
       point;
 \item the \textbf{background scan}: the same with bg1 offset by \texttt{bg\_offset}; its range,
-      points and count time default to those of the specular scan;
+      intervals and count time default to those of the specular scan (keep the same count
+      time: the processing corrects both scans for the mon4 dark current with
+      \texttt{count\_time}, and \texttt{measure} warns otherwise);
 \item the \textbf{on-line processing} \texttt{xrr\_processor.run\_processing}.
 \end{enumerate}
 
@@ -831,7 +907,8 @@ Variants:
      shutter 2 (\texttt{XRR\_DARK\_SHUTTERS}; it stops the beam before mon4, and shutter 1 stays open so the monochromator heat load does not change), starts the sample
      \texttt{dark\_current} with a dataset named after the date and time, counts mon4 for
      \texttt{XRR\_DARK\_COUNT\_TIME} (10~s) with \texttt{sct}, and reopens with \texttt{go()},
-     also after an error or Ctrl-C. The rate (counts/s) goes into \texttt{XRR\_CALIBRATION}
+     also after an error or Ctrl-C; \texttt{go()} is tried three times (its attenuator move
+     fails at random), then an error says the shutters may still be closed. The rate (counts/s) goes into \texttt{XRR\_CALIBRATION}
      (used by \texttt{measure}) and \texttt{xrr\_processor.dark\_current}, unless it is above
      \texttt{XRR\_DARK\_MAX\_CPS} (10000: beam still on mon4). The scans that follow stay in
      the \texttt{dark\_current} sample until the next \texttt{newsample}.
@@ -848,7 +925,7 @@ Variants:
 
 \texttt{transmission\_direct\_beam(count\_time=1)}: vg4 at 0.05, attenuators via \texttt{godb()}
 (\texttt{XRR\_FIL\_DIRECT\_BEAM} = 15 before psi moves, then automatic), bg1 at
-0, step scan of psi over $\pm$0.02 (50 points, \texttt{count\_time} per point) with
+0, step scan of psi over $\pm$0.02 (50 intervals, \texttt{count\_time} per point) with
 \texttt{detc}. \texttt{measure} passes its own count time (\texttt{direct\_beam=True} or \texttt{direct\_beam\_amp="fit"}), so
 the direct beam is counted like the XRR scan; \texttt{align} uses 1~s.
 
@@ -857,19 +934,35 @@ the direct beam is counted like the XRR scan; \texttt{align} uses 1~s.
 \label{sec:recipes}
 
 The \texttt{align} and \texttt{measure} columns name functions (``recipes''). They are looked
-up by name in the session, so they can be written in any macro file loaded in the session
-(for example a user file loaded after \texttt{xrr\_macros.py}). The recipes of the
+up by name in the session. The recipes of the
 repository are in \texttt{xrr/recipes.py}: the defaults of the sheets, the shortcuts
 (\texttt{fast\_align}, \texttt{alignAM}, \texttt{measureAM}) and two commented templates,
 \texttt{custom\_align(sample)} and \texttt{custom\_measure(sample)}, with every parameter of
 every step written out with the values of the defaults. To make a recipe, copy a template
-into your own file, uncomment it, rename it, change the values you need, load the file and
-put the new name in the sheet:
+into your own file, uncomment it, rename it, change the values you need, load the file with
+\texttt{load\_recipes} and put the new name in the sheet:
 
 \begin{lstlisting}
 user_script_load("/path/xrr_macros.py", export_global=True)
-user_script_load("/path/my_recipes.py", export_global=True)   # align_SiSi, measure_SiSi
+load_recipes("/path/my_recipes.py")   # prints: loaded ...: align_SiSi, measure_SiSi
 \end{lstlisting}
+
+\texttt{load\_recipes} runs the file in a copy of the name space of the macros, so its
+functions can call \texttt{align}, \texttt{measure}, \ldots{} without any import, and copies
+the names it defines into the session, where \texttt{run\_sheet} finds them.
+\textbf{Do not load a recipe file with \texttt{user\_script\_load}}: BLISS 2 runs it with
+the objects of the session setup only, without the macros, and the recipe fails with a
+\texttt{NameError} when it runs (section~\ref{sec:namespace}). Also:
+
+\begin{itemize}
+\item the file needs no \texttt{import}; names imported with
+      \texttt{from bliss.setup\_globals import *} that the macros also define
+      (\texttt{align\_vxpi}, \ldots{} of the gmt setup) are replaced by the XRR versions;
+\item an \texttt{XRR\_*} constant assigned in the file applies to the functions of the file
+      only (a message says so); use \texttt{xrr\_set} for the macros, or better, pass the
+      value as an argument, as in the templates;
+\item load the file again after reloading \texttt{xrr\_macros.py}.
+\end{itemize}
 
 \texttt{custom\_align} runs the steps of \texttt{align} one by one, so it also exposes what
 \texttt{align} does not (attenuators, counting times, the vxpi scan, the fine bg1 scan, the
@@ -968,7 +1061,7 @@ The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse}
      without asking.
 \item[goto\_xrr\_position(pos, name)] go to a saved position (three \texttt{gpos} with short
      pauses, in case a motor does not reach its position at once), then set the bg1 user
-     position to 0.
+     position to 0. A position that does not exist raises \texttt{XrrSampleFailed}.
 \end{description}
 
 \subsection{Beam and optics}
@@ -978,9 +1071,11 @@ The elementary steps available to build a recipe are \texttt{align\_bg1\_coarse}
 \item[try\_to\_move\_filters(n, max\_tries=5)] attenuators to manual mode at \texttt{n}, with
      retries.
 \item[tunemir()] scan of the mirror (\texttt{ma2}) on \texttt{mon4} and move to its centre.
-\item[monochromator\_check()] scan of \texttt{x2p} with the feedback off, then 20~s of
-     stabilisation.
-\item[beam\_size\_from\_vzpi\_scan()] vzpi scans at bg1 from 0.1 to 1, beam size from the fit.
+\item[monochromator\_check()] scan of \texttt{x2p} with the feedback off (back on also
+     after an error or Ctrl-C), then 20~s of stabilisation.
+\item[beam\_size\_from\_vzpi\_scan()] vzpi scans at bg1 from 0.1 to 1, beam size from the
+     session's \texttt{fitslit\_nobg}; returns \{bg1: beam size\} (\texttt{None} where the fit
+     failed).
 \end{description}
 
 \subsection{Series macros (before the runner)}
@@ -1002,8 +1097,10 @@ experiments.
 
 \subsection{Constants}
 
-They can be changed in the session (e.g. \texttt{XRR\_VXPI\_TOLERANCE\_MM = 0.3}) until the
-macros are reloaded.
+Change them with \texttt{xrr\_set} (e.g.\ \texttt{xrr\_set(XRR\_VXPI\_TOLERANCE\_MM=0.3)}),
+not by assigning them at the prompt, which changes only the session's copy
+(section~\ref{sec:namespace}). The change lasts until the macros are reloaded;
+\texttt{xrr\_set()} prints the current values.
 
 \begin{table}[h]
 \centering
@@ -1065,6 +1162,15 @@ Name & Value & Meaning \\
 \item[bliss\_sample\_name(loader, name)] \texttt{L03\_name}.
 \end{description}
 
+\subsection{Session helpers}
+
+\begin{description}
+\item[xrr\_set(**constants)] change constants for the macros; without argument, list them
+     (section~\ref{sec:namespace}).
+\item[load\_recipes(path)] load a file of recipes (section~\ref{sec:recipes}); returns the
+     names copied into the session.
+\end{description}
+
 %======================================================================
 \section{Troubleshooting}
 \label{sec:troubleshooting}
@@ -1076,8 +1182,12 @@ Name & Value & Meaning \\
      \texttt{:sheetname}.
 \item[``slots must be 1 to N with no gap''] list every slot; keep a row with \texttt{none}
      for a sample not to measure.
-\item[``recipe ... is not defined in the session''] load the macro file that defines it, or
-     correct the name.
+\item[``recipe ... is not defined in the session''] load the file that defines it with
+     \texttt{load\_recipes}, or correct the name.
+\item[``NameError: name 'align' is not defined'' in a recipe] the recipe file was loaded with
+     \texttt{user\_script\_load}: load it with \texttt{load\_recipes} (section~\ref{sec:recipes}).
+\item[a constant changed at the prompt has no effect] use \texttt{xrr\_set}
+     (section~\ref{sec:namespace}).
 \item[``Import openpyxl failed''] the Python environment of the session cannot read
      \texttt{.xlsx}: install \texttt{openpyxl}, or save the sheet as \texttt{.csv}.
 \item[``position database has no profile xyz\_bg1\_the''] define it with \texttt{pdef}.
@@ -1106,6 +1216,22 @@ The runner, the column check and the survey have been written and checked for sy
 \item the channel names of the motors after a continuous scan, and the attenuation 14 for
       the direct beam scans;
 \item the vypi survey on a few loaders before relying on its suggestions.
+\end{itemize}
+
+The changes of the December 2026 review were checked against the BLISS 2.3 source code and
+offline, with stand-ins for BLISS, but not in the session. To check there:
+
+\begin{itemize}
+\item \texttt{load\_recipes} on a small file, then a dry run naming its functions;
+\item \texttt{xrr\_set(XRR\_VXPI\_TOLERANCE\_MM=0.3)}, then \texttt{xrr\_set()};
+\item the fit curve drawn in Flint over a vzpi scan (\texttt{fit\_peak}) after a
+      continuous and a step scan;
+\item the bg1 fit after the continuous coarse bg1 scan: the bg1 channel found and the fit
+      drawn (the archived bg1 scans were all step scans);
+\item the moves printed by \texttt{align\_vxpi}, and a second pass that only moves vzpi by
+      a few $\mu$m;
+\item the settings printed by \texttt{measure} (energy, \texttt{tthmin}, \texttt{det\_path},
+      \texttt{mon\_path}).
 \end{itemize}
 
 \appendix

@@ -6,6 +6,12 @@ Load in the BLISS session with:
 
 All parts are executed in this script's namespace, in the order below, so they
 can call each other exactly as when everything lived in a single file.
+
+BLISS 2.x runs this script as a module of its own, starting from the session objects of
+the setup, then copies its public names into the session. The macros therefore keep using
+their own names: change an XRR_* constant with xrr_set(...), not by assigning it at the
+prompt, and load your recipe files with load_recipes(path), not user_script_load.
+Reloading resets the constants and XRR_CALIBRATION; load the recipe files again after it.
 """
 import os as _os
 

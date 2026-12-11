@@ -7,8 +7,9 @@ fit_edge(axis, counter, "up")      error-function step + constant, e.g. the vypi
 fit_flat_top_xy(x, y)              flat top with error-function sides + constant, e.g. the
                                    direct beam seen through the vg4 slit (psi scan)
 
-Both read the last scan of the session (or the scan given), fit with weights from counting
-statistics, check the result and return a dict:
+fit_peak and fit_edge read the last scan of the session (or the scan given); fit_peak_xy and
+fit_flat_top_xy take arrays. They fit with weights from counting statistics (not the flat
+top), check the result and return a dict:
 
     position, position_error, fwhm, height, background, method, message
 
@@ -45,28 +46,31 @@ def _last_scan():
 
 def _scan_channel(scan, item):
     """
-    (channel name, values) of an axis or counter in a finished scan. Several channel names
-    are tried, then any channel whose name ends with the item's name (a continuous scan may
-    name the motor channel after its encoder or its master).
+    (channel name, values) of an axis or counter (object or name) in a finished scan, read
+    from scan.streams (BLISS 2.x; Scan.get_data() is deprecated). The channel name is the
+    full name of the stream (e.g. "axis:vzpi"), which Flint uses to attach a fit curve. The
+    full name and "axis:<name>" are tried, then any channel whose name ends with the item's
+    name (a continuous scan may name the motor channel after its encoder or its master).
     """
-    data = scan.get_data()
-    keys = [item]
-    name = getattr(item, "name", None)
-    for attr in ("fullname", "name"):
-        value = getattr(item, attr, None)
+    streams = getattr(scan, "streams", None)
+    if streams is not None:
+        names = [str(k) for k in streams]
+        read = lambda key: streams[key][:]
+    else:  # stand-ins without streams
+        data = scan.get_data()
+        names = [str(k) for k in data.keys()]
+        read = lambda key: data[key]
+    short = item if isinstance(item, str) else getattr(item, "name", None)
+    keys = []
+    for value in (getattr(item, "fullname", None), short):
         if value:
             keys += [value, f"axis:{value}"]
-    for key in keys:
-        try:
-            return str(key), _np.asarray(data[key], dtype=float)
-        except Exception:
-            pass
-    if name:
-        matches = [k for k in data.keys() if str(k).split(":")[-1] == name]
-        if len(matches) == 1:
-            return str(matches[0]), _np.asarray(data[matches[0]], dtype=float)
-    raise KeyError(f"no single channel for {name or item} in the scan "
-                   f"(channels: {list(data.keys())})")
+    matches = [k for k in keys if k in names][:1]
+    if not matches and short:
+        matches = [k for k in names if k.split(":")[-1] == short]
+    if len(matches) == 1:
+        return matches[0], _np.asarray(read(matches[0]), dtype=float)
+    raise KeyError(f"no single channel for {short or item} in the scan (channels: {names})")
 
 
 def _scan_values(scan, item):
@@ -75,15 +79,18 @@ def _scan_values(scan, item):
 
 
 def _scan_xy(axis, counter, scan):
-    """Sorted, finite (x, y) of a scan, and the name of the counter channel."""
-    _, x = _scan_channel(scan, axis)
+    """
+    Sorted, finite (x, y) of a scan, the name of the counter channel and the x values in scan
+    order (Flint draws a fit curve against the x of the plotted channel, point by point).
+    """
+    _, x_scan = _scan_channel(scan, axis)
     y_name, y = _scan_channel(scan, counter)
-    n = min(len(x), len(y))
-    x, y = x[:n], y[:n]
+    n = min(len(x_scan), len(y))
+    x, y = x_scan[:n], y[:n]
     keep = _np.isfinite(x) & _np.isfinite(y)
     x, y = x[keep], y[keep]
     order = _np.argsort(x)
-    return x[order], y[order], y_name
+    return x[order], y[order], y_name, x_scan
 
 
 def _gauss(x, height, position, fwhm, background):
@@ -101,6 +108,19 @@ def _flat_top(x, height, position, width, edge, background):
     from scipy.special import erf
     s = abs(edge) / _FWHM_PER_SIGMA * _np.sqrt(2)
     return height * 0.5 * (erf((x - position + width / 2) / s) - erf((x - position - width / 2) / s)) + background
+
+
+def _unit(x):
+    """
+    Fit coordinate u = (x - x[0]) / span, from 0 to 1 over the scan (x sorted). curve_fit
+    steps each parameter relative to its own value: a centre starting at 0 (psi on a grid
+    symmetric about 0) would never move and the fit would be rejected. In u every position
+    and width is of order 1. Returns (u, x[0], span).
+    """
+    span = x[-1] - x[0]
+    if not span > 0:
+        raise XrrSampleFailed("fit: the scan has no range")
+    return (x - x[0]) / span, x[0], span
 
 
 def _weights(y):
@@ -151,15 +171,16 @@ def fit_peak(axis, counter, scan=None, plot=True, label="peak fit"):
     Raises XrrSampleFailed when no usable peak is found. See the module docstring.
     """
     scan = _last_scan() if scan is None else scan
-    x, y, y_name = _scan_xy(axis, counter, scan)
+    x, y, y_name, x_scan = _scan_xy(axis, counter, scan)
     return fit_peak_xy(x, y, y_name=y_name, axis_name=getattr(axis, "name", str(axis)),
-                       plot=plot, label=label)
+                       plot=plot, label=label, x_plot=x_scan)
 
 
-def fit_peak_xy(x, y, y_name=None, axis_name="x", plot=False, label="peak fit"):
+def fit_peak_xy(x, y, y_name=None, axis_name="x", plot=False, label="peak fit", x_plot=None):
     """
     fit_peak on arrays (x sorted, finite), e.g. a ratio of two counters.
-    plot needs y_name, the name of the plotted channel.
+    plot needs y_name, the full name of the plotted channel, and x_plot, the x values of
+    that channel in scan order (default x).
     """
     x, y = _np.asarray(x, dtype=float), _np.asarray(y, dtype=float)
     if len(x) < XRR_FIT_MIN_POINTS:
@@ -188,9 +209,12 @@ def fit_peak_xy(x, y, y_name=None, axis_name="x", plot=False, label="peak fit"):
     message = ""
     try:
         from scipy.optimize import curve_fit
-        p, cov = curve_fit(_gauss, x, y, p0=[height, centre0, width0, background],
+        u, x0, scale = _unit(x)
+        p, cov = curve_fit(_gauss, u, y, p0=[height, (centre0 - x0) / scale, width0 / scale, background],
                            sigma=_weights(y), maxfev=5000)
         errors = _np.sqrt(_np.diag(cov)) if _np.all(_np.isfinite(cov)) else _np.full(4, _np.inf)
+        p = _np.array([p[0], x0 + scale * p[1], scale * p[2], p[3]])
+        errors = errors * [1, scale, scale, 1]
         fit_height, position, fwhm, fit_background = p
         fwhm = abs(fwhm)
         checks = [
@@ -207,7 +231,7 @@ def fit_peak_xy(x, y, y_name=None, axis_name="x", plot=False, label="peak fit"):
                       "fwhm": float(fwhm), "height": float(fit_height),
                       "background": float(fit_background), "method": "gauss", "message": ""}
             if plot and y_name:
-                _plot_fit(label, y_name, _gauss(x, *p))
+                _plot_fit(label, y_name, _gauss(x if x_plot is None else _np.asarray(x_plot, dtype=float), *p))
     except Exception as e:
         message = f"Gaussian fit failed: {e}"
 
@@ -250,9 +274,13 @@ def fit_flat_top_xy(x, y, axis_name="x", label="flat top"):
     message = ""
     try:
         from scipy.optimize import curve_fit
-        p, cov = curve_fit(_flat_top, x, y, p0=[top0 - background, centre0, width0, 2 * step, background],
+        u, x0, scale = _unit(x)
+        p, cov = curve_fit(_flat_top, u, y, p0=[top0 - background, (centre0 - x0) / scale, width0 / scale,
+                                               2 * step / scale, background],
                            maxfev=10000)
         errors = _np.sqrt(_np.diag(cov)) if _np.all(_np.isfinite(cov)) else _np.full(5, _np.inf)
+        p = _np.array([p[0], x0 + scale * p[1], scale * p[2], scale * p[3], p[4]])
+        errors = errors * [1, scale, scale, scale, 1]
         fit_height, position, width, edge, fit_background = p
         width = abs(width)
         checks = [
@@ -288,7 +316,7 @@ def fit_edge(axis, counter, direction, scan=None, plot=True, label="edge fit"):
     if direction not in ("up", "down"):
         raise ValueError('direction must be "up" or "down"')
     scan = _last_scan() if scan is None else scan
-    x, y, y_name = _scan_xy(axis, counter, scan)
+    x, y, y_name, x_scan = _scan_xy(axis, counter, scan)
     if len(x) < XRR_FIT_MIN_POINTS:
         raise XrrSampleFailed(f"edge fit: only {len(x)} points")
     span = x[-1] - x[0]
@@ -318,11 +346,14 @@ def fit_edge(axis, counter, direction, scan=None, plot=True, label="edge fit"):
     message = ""
     try:
         from scipy.optimize import curve_fit
-        p, cov = curve_fit(_edge, x, y,
-                           p0=[high_side - low_side, half if half is not None else x[len(x) // 2],
-                               5 * step, low_side],
+        u, x0, scale = _unit(x)
+        start = half if half is not None else x[len(x) // 2]
+        p, cov = curve_fit(_edge, u, y,
+                           p0=[high_side - low_side, (start - x0) / scale, 5 * step / scale, low_side],
                            sigma=_weights(y), maxfev=5000)
         errors = _np.sqrt(_np.diag(cov)) if _np.all(_np.isfinite(cov)) else _np.full(4, _np.inf)
+        p = _np.array([p[0], x0 + scale * p[1], scale * p[2], p[3]])
+        errors = errors * [1, scale, scale, 1]
         fit_height, position, fwhm, fit_background = p
         fwhm = abs(fwhm)
         checks = [
@@ -339,7 +370,7 @@ def fit_edge(axis, counter, direction, scan=None, plot=True, label="edge fit"):
                       "fwhm": float(fwhm), "height": float(fit_height),
                       "background": float(fit_background), "method": "erf", "message": ""}
             if plot:
-                _plot_fit(label, y_name, _edge(x, *p))
+                _plot_fit(label, y_name, _edge(x_scan, *p))
     except Exception as e:
         message = f"edge fit failed: {e}"
 

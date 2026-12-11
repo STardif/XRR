@@ -1,4 +1,8 @@
-"""Complete macros combining optics checks, sample alignment and measurement over sample series."""
+"""
+Complete macros combining optics checks, sample alignment and measurement over sample series.
+They use the position database nanochannels_pos of the session, looked up when they run
+(it may be created at the prompt, after the macros are loaded).
+"""
 
 
 def acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suffix="", do_align=True,
@@ -21,7 +25,7 @@ def acquire_sample_series_at_delta_vypi(sampleNames, delta_vypi, vypi_label, suf
             tunemir()
 
         print(GREEN(f"going to {sampleName} at {vypi_label}"))
-        goto_xrr_position(nanochannels_pos, sampleName)
+        goto_xrr_position(_session_object("nanochannels_pos"), sampleName)
         # from the April experiment: some saved positions were already offset in theta
         umvr(the, theta_offset)
         umvr(vypi, delta_vypi)
@@ -88,14 +92,14 @@ def prealign():
     # actual sample list for bottom to top is
     # "P0848","P0849","P0822","P0821","P0824","P0823","B111","B112","P0832", "P0831"
     # P0848 and P0849 are already aligned
-    goto_xrr_position(nanochannels_pos, "P0823_center_dial")
+    goto_xrr_position(_session_object("nanochannels_pos"), "P0823_center_dial")
     for sampleName in ["B111","B112","P0832", "P0831"]:
         umvr(vzpi, -1.45)
         newsample(f"{sampleName}_center_dial")
         newdataset("alignment")
         align()
         align_vypi()
-        save_xrr_position(nanochannels_pos, f"{sampleName}_center_dial")
+        save_xrr_position(_session_object("nanochannels_pos"), f"{sampleName}_center_dial")
 
 
 def check_diff():
@@ -103,7 +107,7 @@ def check_diff():
     sampleNamesCenter = [f"{sampleName}_center_dial" for sampleName in sampleList[:]] # P0848 and P0849 already measured at the center position
     newsample("check_diff")
     for sampleName in sampleNamesCenter:
-        goto_xrr_position(nanochannels_pos, sampleName)
+        goto_xrr_position(_session_object("nanochannels_pos"), sampleName)
         umv(bg1,.1,psi,.2)
         newdataset(sampleName)
         dscan(bg1, -.1, .1, 50, .2)

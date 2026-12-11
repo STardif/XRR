@@ -12,8 +12,10 @@ def tunemir():
 def monochromator_check():
     # simple scan, no centering afterwards, the feedback should take care of it
     feedbackoff()
-    dscan(x2p,-1,1,40,0.1,monopt1,mag)
-    feedbackon()
+    try:
+        dscan(x2p,-1,1,40,0.1,monopt1,mag)
+    finally:
+        feedbackon()  # also after an error or Ctrl-C
     for iii in np.arange(20, 0, -1):
         print(ORANGE(f"checking mono, sleeping {iii}s for stabilisation...   "), end="\r")
         sleep(1)
@@ -34,11 +36,13 @@ def transmission_direct_beam(count_time=1):
 
 def beam_size_from_vzpi_scan():
     """
-    get the beam size from the FWHM of the vzpi scan at bg1 = .1, psi = .2
+    Beam size from the vzpi scans at bg1 = 0.1 to 1 (psi = 2 bg1), fitted with the session's
+    fitslit_nobg. Returns {bg1: beam FWHM (None if the fit failed)}.
     """
     print(f"Entering: beam_size_from_vzpi_scan")
     xrr_plot.yscale = "linear"
     umv(vg4, XRR_VG4_FINE_MM)
+    sizes = {}
     for bg1_pos in [.1,.2,.3,.4,.5,.6,.7,.8,.9,1.]:
         newdataset(f"run3_bg1_{bg1_pos:.1f}") 
         filters.auto()
@@ -56,7 +60,8 @@ def beam_size_from_vzpi_scan():
             height, position, FWHM, beamFWHM = fitslit_nobg(y=current_det)
             print(CYAN(f"beam size from vzpi scan is {beamFWHM:.4f}"))
         except Exception as e:
-            print(e)
+            print(RED(f"bg1 {bg1_pos:.1f}: beam size fit failed: {type(e).__name__}: {e}"))
             beamFWHM = None
-        print(f"Exiting: beam_size_from_vzpi_scan")
-    return beamFWHM
+        sizes[bg1_pos] = beamFWHM
+    print(f"Exiting: beam_size_from_vzpi_scan")
+    return sizes

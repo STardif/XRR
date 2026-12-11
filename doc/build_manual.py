@@ -21,7 +21,8 @@ TEX = os.path.join(HERE, "xrr_manual.tex")
 MATH = [
     (r"\pm", "±"), (r"\times", "×"), (r"\approx", "≈"), (r"\leq", "≤"), (r"\geq", "≥"),
     (r"\to", "→"), (r"\theta", "θ"), (r"\psi", "ψ"), (r"\delta", "δ"), (r"\Delta", "Δ"),
-    (r"\mu", "µ"), (r"\cdot", "·"), (r"\sin", "sin "), (r"^\circ", "°"), (r"\,", "&#8201;"),
+    (r"\mu", "µ"), (r"\cdot", "·"), (r"\sin", "sin "), (r"\tan", "tan "), (r"^\circ", "°"),
+    (r"\,", "&#8201;"),
 ]
 
 
